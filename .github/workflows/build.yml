@@ -1,0 +1,28 @@
+name: Build APK
+on:
+  workflow_run:
+    workflows: ['Extract project']
+    types: [completed]
+  push:
+    paths: ['app/**', '*.gradle.kts', 'gradle.properties']
+  workflow_dispatch:
+jobs:
+  build:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_branch || github.ref }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.10.2
+      - run: gradle testDebugUnitTest assembleDebug --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: huss-valley-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
