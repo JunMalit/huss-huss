@@ -28,54 +28,95 @@ fun hash(n: Int): Int {
     return (h xor (h ushr 16)) and 0x7fffffff
 }
 
+/** Device pixels per logical pixel. All game coordinates are logical; art gets twice the detail. */
+const val SS = 2
+
 /** Software pixel canvas. Colours are plain RGB ints. Pure Kotlin, no Android. */
 class Gfx(var w: Int) {
     val h = VH
-    var px = IntArray(w * VH)
+    val pw get() = w * SS
+    val ph = VH * SS
+    var px = IntArray(w * SS * VH * SS)
 
     fun resize(width: Int) {
-        if (width != w) { w = width; px = IntArray(w * VH) }
+        if (width != w) { w = width; px = IntArray(pw * ph) }
     }
 
-    fun set(x: Int, y: Int, c: Int) {
-        if (x >= 0 && y >= 0 && x < w && y < h) px[y * w + x] = c or OPAQUE
+    // ---- device pixels (fine detail) ----
+    fun dot(x: Int, y: Int, c: Int) {
+        if (x >= 0 && y >= 0 && x < pw && y < ph) px[y * pw + x] = c or OPAQUE
     }
 
-    fun blend(x: Int, y: Int, c: Int, a: Float) {
-        if (x < 0 || y < 0 || x >= w || y >= h) return
-        val i = y * w + x
+    fun mixDot(x: Int, y: Int, c: Int, a: Float) {
+        if (x < 0 || y < 0 || x >= pw || y >= ph) return
+        val i = y * pw + x
         px[i] = mix(px[i], c, a) or OPAQUE
     }
 
-    fun rect(x: Int, y: Int, rw: Int, rh: Int, c: Int) {
-        val x0 = max(0, x); val x1 = min(w, x + rw); val y1 = min(h, y + rh)
+    fun fill(x: Int, y: Int, rw: Int, rh: Int, c: Int) {
+        val x0 = max(0, x); val x1 = min(pw, x + rw); val y1 = min(ph, y + rh)
         if (x1 <= x0) return
         val col = c or OPAQUE
-        for (j in max(0, y) until y1) px.fill(col, j * w + x0, j * w + x1)
+        for (j in max(0, y) until y1) px.fill(col, j * pw + x0, j * pw + x1)
     }
 
+    /** Copies a device-resolution tile; negative source pixels are see-through. */
+    fun image(src: IntArray, sw: Int, x: Int, y: Int) {
+        val sh = src.size / sw
+        for (j in max(0, -y) until min(sh, ph - y)) for (i in max(0, -x) until min(sw, pw - x)) {
+            val c = src[j * sw + i]
+            if (c >= 0) px[(y + j) * pw + x + i] = c or OPAQUE
+        }
+    }
+
+    // ---- logical pixels ----
+    fun set(x: Int, y: Int, c: Int) = fill(x * SS, y * SS, SS, SS, c)
+
+    fun blend(x: Int, y: Int, c: Int, a: Float) {
+        for (j in 0 until SS) for (i in 0 until SS) mixDot(x * SS + i, y * SS + j, c, a)
+    }
+
+    fun rect(x: Int, y: Int, rw: Int, rh: Int, c: Int) = fill(x * SS, y * SS, rw * SS, rh * SS, c)
+
     fun rectA(x: Int, y: Int, rw: Int, rh: Int, c: Int, a: Float) {
-        for (j in max(0, y) until min(h, y + rh)) for (i in max(0, x) until min(w, x + rw)) blend(i, j, c, a)
+        for (j in max(0, y * SS) until min(ph, (y + rh) * SS)) {
+            for (i in max(0, x * SS) until min(pw, (x + rw) * SS)) px[j * pw + i] = mix(px[j * pw + i], c, a) or OPAQUE
+        }
     }
 
     fun disc(cx: Float, cy: Float, r: Float, c: Int, a: Float = 1f) {
-        for (y in (cy - r).toInt() - 1..(cy + r).toInt() + 1) for (x in (cx - r).toInt() - 1..(cx + r).toInt() + 1) {
-            val dx = x + .5f - cx; val dy = y + .5f - cy
-            if (dx * dx + dy * dy <= r * r) { if (a >= 1f) set(x, y, c) else blend(x, y, c, a) }
+        val x0 = cx * SS; val y0 = cy * SS; val rr = r * SS
+        if (x0 + rr < 0 || x0 - rr > pw) return
+        for (y in (y0 - rr).toInt() - 1..(y0 + rr).toInt() + 1) for (x in (x0 - rr).toInt() - 1..(x0 + rr).toInt() + 1) {
+            val dx = x + .5f - x0; val dy = y + .5f - y0
+            if (dx * dx + dy * dy <= rr * rr) { if (a >= 1f) dot(x, y, c) else mixDot(x, y, c, a) }
+        }
+    }
+
+    fun ring(cx: Float, cy: Float, r: Float, c: Int, a: Float = 1f, thick: Float = 1f) {
+        val n = (r * SS * 6.3f).toInt() + 8
+        for (i in 0 until n) {
+            val g = i * 6.2831853f / n
+            var d = 0f
+            while (d < thick * SS) {
+                mixDot((cx * SS + cos(g) * (r * SS - d)).toInt(), (cy * SS + sin(g) * (r * SS - d)).toInt(), c, a)
+                d += 1f
+            }
         }
     }
 
     /** Additive light. */
     fun glow(cx: Float, cy: Float, r: Float, c: Int, power: Float = .5f) {
         if (r <= 0f || cx + r < 0 || cx - r > w) return
+        val x0 = cx * SS; val y0 = cy * SS; val rr = r * SS
         val cr = (c shr 16) and 255; val cg = (c shr 8) and 255; val cb = c and 255
-        for (y in max(0, (cy - r).toInt())..min(h - 1, (cy + r).toInt())) {
-            for (x in max(0, (cx - r).toInt())..min(w - 1, (cx + r).toInt())) {
-                val dx = x - cx; val dy = y - cy
-                val d = (dx * dx + dy * dy) / (r * r)
+        for (y in max(0, (y0 - rr).toInt())..min(ph - 1, (y0 + rr).toInt())) {
+            for (x in max(0, (x0 - rr).toInt())..min(pw - 1, (x0 + rr).toInt())) {
+                val dx = x - x0; val dy = y - y0
+                val d = (dx * dx + dy * dy) / (rr * rr)
                 if (d >= 1f) continue
                 val k = (1 - d) * (1 - d) * power
-                val i = y * w + x
+                val i = y * pw + x
                 val p = px[i]
                 val nr = min(255, ((p shr 16) and 255) + (cr * k).toInt())
                 val ng = min(255, ((p shr 8) and 255) + (cg * k).toInt())
@@ -85,29 +126,31 @@ class Gfx(var w: Int) {
         }
     }
 
-    fun line(x0: Float, y0: Float, x1: Float, y1: Float, c: Int, a: Float = 1f) {
-        val n = max(abs(x1 - x0), abs(y1 - y0)).toInt() + 1
+    /** A line one logical pixel wide by default. */
+    fun line(x0: Float, y0: Float, x1: Float, y1: Float, c: Int, a: Float = 1f, width: Int = SS) {
+        val n = max(abs(x1 - x0), abs(y1 - y0)).toInt() * SS + 1
         for (i in 0..n) {
             val t = i / n.toFloat()
-            val x = (x0 + (x1 - x0) * t).toInt(); val y = (y0 + (y1 - y0) * t).toInt()
-            if (a >= 1f) set(x, y, c) else blend(x, y, c, a)
+            val x = ((x0 + (x1 - x0) * t) * SS).toInt(); val y = ((y0 + (y1 - y0) * t) * SS).toInt()
+            for (j in 0 until width) for (k in 0 until width) if (a >= 1f) dot(x + k, y + j, c) else mixDot(x + k, y + j, c, a)
         }
     }
 
     /** Crescent smear used for weapon swings. Angles: 0 = down, positive = forward. */
     fun arc(cx: Float, cy: Float, r: Float, from: Float, to: Float, dir: Int, c: Int, a: Float, thick: Float) {
-        val steps = (abs(to - from) * r / 40f).toInt() + 6
+        val rr = r * SS; val th = thick * SS
+        val steps = (abs(to - from) * rr / 40f).toInt() + 6
         for (i in 0..steps) {
             val t = i / steps.toFloat()
             val ang = (from + (to - from) * t) * D2R
-            val width = thick * sin(t * 3.14159f * .75f)
+            val width = th * sin(t * 3.14159f * .8f)
             var d = 0f
             while (d <= width) {
-                val x = cx + sin(ang) * (r - d) * dir
-                val y = cy + cos(ang) * (r - d)
-                val alpha = a * (.35f + .65f * t) * (1f - d / (thick + 1f) * .6f)
-                blend(x.toInt(), y.toInt(), if (d < 1.5f) 0xFFFFFF else c, alpha)
-                d += .7f
+                val x = cx * SS + sin(ang) * (rr - d) * dir
+                val y = cy * SS + cos(ang) * (rr - d)
+                val alpha = a * (.25f + .75f * t) * (1f - d / (th + 1f) * .7f)
+                mixDot(x.toInt(), y.toInt(), if (d < 3f) 0xFFFFFF else if (d < th * .45f) mix(c, 0xFFFFFF, .25f) else shade(c, .8f), alpha)
+                d += .8f
             }
         }
     }

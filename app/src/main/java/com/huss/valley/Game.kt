@@ -56,7 +56,7 @@ class Game(val save: Save, var rng: Random = Random.Default) {
     var hurtT = 0f
     var rollT = 0f
     private var rollCd = 0f
-    private var perfectDone = false
+    var perfectDone = false
     var slamming = false
     private var coyote = 0f
     private var jumpBuf = 0f
@@ -65,12 +65,26 @@ class Game(val save: Save, var rng: Random = Random.Default) {
     private var safeX = 32f
     private var safeY = 168f
 
-    var melee = Content.weapons[1]
-    var ranged = Content.weapons[2]
-    var meleeAffix = 0
-    var rangedAffix = 0
-    var meleeLevel = 0
-    var rangedLevel = 0
+    var melee = Gear(1)
+    var ranged = Gear(2)
+    var shield = Gear(Content.firstShield)
+    /** RAGE, FOCUS, CHILL levels for this run. */
+    val stats = IntArray(3)
+
+    var parryT = 0f
+    var parryCd = 0f
+    var guarding = false
+    var guardBroken = 0f
+    var stamina = 100f
+    /** Time left to press HIT and start a flurry rush. */
+    var flurryT = 0f
+    var flurryTarget: Enemy? = null
+    var rushHits = 0
+    var rushT = 0f
+    var mashed = false
+    var counter = 0f
+    var hits = 0
+    var aiming = false
     var skill = Content.skills[0]
     var skillCd = 0f
     var rangedCd = 0f
@@ -102,6 +116,10 @@ class Game(val save: Save, var rng: Random = Random.Default) {
     val orbs = mutableListOf<Orb>()
     val traps = mutableListOf<Trap>()
     val loot = mutableListOf<Loot>()
+    val rings = mutableListOf<Ring>()
+    val ghosts = mutableListOf<Ghost>()
+    /** Set by the renderer so afterimages can copy the hero's pose. */
+    var heroPose: Pose = Poses.idle
 
     val perks = mutableListOf<String>()
     var perkChoices = listOf<Perk>()
@@ -125,7 +143,9 @@ class Game(val save: Save, var rng: Random = Random.Default) {
         if (floaters.size < 60) floaters.add(Floater(x, y, text, color, .9f, scale))
     }
     fun announce(text: String) { banner = text; bannerT = 2.6f }
-    fun nearbyLoot(): Loot? = loot.firstOrNull { abs(it.x - p.cx) < 16 && abs(it.y - (p.y + p.h)) < 30 }
+    fun nearbyLoot(): Loot? = loot.filter { it.type != Drop.FOOD && abs(it.x - p.cx) < 16 && abs(it.y - (p.y + p.h)) < 30 }
+        .minByOrNull { abs(it.x - p.cx) }
+    fun ghost(color: Int) { if (ghosts.size < 24) ghosts.add(Ghost(p.cx, p.y + p.h, face, heroPose, color)) }
     fun nearbyChest(): Spawn? = level.chests.firstOrNull { abs(it.x + 8 - p.cx) < 18 && abs(it.y - (p.y + p.h)) < 30 }
 
     fun startRun() {
@@ -134,19 +154,18 @@ class Game(val save: Save, var rng: Random = Random.Default) {
         hp = maxHp
         maxFlasks = 2 + save.levels[1]
         flasks = maxFlasks
-        melee = Content.weapons[save.weapon]
-        if (melee.style == Style.BALL || melee.style == Style.SHOT || melee.style == Style.BOOMERANG) melee = Content.weapons[1]
-        ranged = Content.weapons[save.ranged]
-        if (ranged.style != Style.BALL && ranged.style != Style.SHOT && ranged.style != Style.BOOMERANG) ranged = Content.weapons[2]
+        melee = Gear(save.weapon)
+        ranged = Gear(save.ranged)
+        shield = Gear(save.shield)
         skill = Content.skills[save.skill]
-        meleeAffix = 0; rangedAffix = 0; meleeLevel = 0; rangedLevel = 0
+        stats.fill(0); hits = 0
         save.runs++
         if (save.levels[4] > 0) {
             val perk = Content.perks.filter { save.has(it.name, it.cost) }.random(rng)
             addPerk(perk)
         }
         loadLevel()
-        if (save.runs <= 2) announce("HIT, ROLL THROUGH FOES, DOWN+JUMP TO SLAM")
+        if (save.runs <= 2) announce("ROLL OR PARRY AS A HIT LANDS")
     }
 
     fun loadLevel() {
@@ -154,7 +173,9 @@ class Game(val save: Save, var rng: Random = Random.Default) {
         p.x = 32f; p.y = 168f; p.vx = 0f; p.vy = 0f
         face = 1; safeX = p.x; safeY = p.y
         enemies.clear(); pending.clear(); shots.clear(); newShots.clear(); parts.clear(); floaters.clear()
-        slashes.clear(); zaps.clear(); orbs.clear(); traps.clear(); loot.clear()
+        slashes.clear(); zaps.clear(); corpses.clear(); orbs.clear(); traps.clear(); loot.clear(); rings.clear(); ghosts.clear()
+        parryT = 0f; parryCd = 0f; guarding = false; guardBroken = 0f; stamina = 100f; flurryT = 0f; rushHits = 0
+        flurryTarget = null; counter = 0f; aiming = false
         wallX = -300f; camX = 0f; camY = 40f; stageTime = 0f; bossSeen = false
         swing = null; rollT = 0f; slamming = false; drinkT = 0f; turretT = 0f; skillCd = 0f; invuln = 1f
         recover = 0f; hype = 0f; freezeT = 0f; slow = 0f
@@ -176,6 +197,10 @@ class Game(val save: Save, var rng: Random = Random.Default) {
             enemies.add(Foes.make(this, kind, s.x, s.y, rng.nextFloat() < eliteChance))
         }
         if (level.boss) enemies.add(Foes.makeBoss(this, level.pixelWidth - 120f, FLOOR * TILE.toFloat()))
+        // Every stage has one Vibe Shard and, after the first, one weapon lying about.
+        val spots = level.spawns.filter { !it.flying && it.x > 260f }.shuffled(rng)
+        spots.getOrNull(0)?.let { loot.add(Loot(it.x + 8, it.y, Drop.SHARD)) }
+        spots.getOrNull(1)?.let { loot.add(Loot(it.x + 8, it.y, Drop.GEAR, gear = randomGear(depth / 2, depth * .02f))) }
     }
 
     fun step(rawDt: Float) {
@@ -186,22 +211,69 @@ class Game(val save: Save, var rng: Random = Random.Default) {
         if (freezeT > 0f) { freezeT -= rawDt; return }
         var dt = rawDt
         if (slow > 0f) { slow -= rawDt; dt *= .4f }
-        stageTime += dt
-        updatePlayer(dt)
+        // A flurry rush (and the chance to start one) slows everything except the hero.
+        var world = dt
+        var hero = dt
+        if (flurryT > 0f) { flurryT -= rawDt; world = rawDt * .14f; hero = rawDt * .75f; if (flurryT <= 0f) flurryTarget = null }
+        if (rushHits > 0) { world = rawDt * .03f; hero = rawDt }
+        if (aiming) world = min(world, rawDt * .35f)
+        stageTime += world
+        updatePlayer(hero)
         if (screen != Screen.PLAY) return
-        for (i in 0 until enemies.size) if (!enemies[i].dead) Foes.update(this, enemies[i], dt)
-        updateShots(dt)
-        updateWorld(dt)
+        for (i in 0 until enemies.size) if (!enemies[i].dead) Foes.update(this, enemies[i], world)
+        updateShots(world)
+        updateWorld(world)
+        updateEffects(hero)
         enemies.addAll(pending); pending.clear()
         shots.addAll(newShots); newShots.clear()
         enemies.removeAll { it.dead }
-        updateCamera(dt)
+        updateCamera(rawDt)
         if (screen == Screen.PLAY && exitOpen && p.x >= level.exitX) cleared()
+    }
+
+    private fun updateEffects(dt: Float) {
+        for (r in rings) r.t += dt
+        rings.removeAll { it.t > .25f }
+        for (g in ghosts) g.t -= dt
+        ghosts.removeAll { it.t <= 0f }
+        for (s in slashes) s.t += dt
+        slashes.removeAll { it.t > .16f }
+        for (z in zaps) z.t -= dt
+        zaps.removeAll { it.t <= 0f }
+        for (f in floaters) { f.life -= dt; f.y -= dt * 28f }
+        floaters.removeAll { it.life <= 0f }
+
+        var eaten = false
+        for (l in loot) {
+            l.vy = min(300f, l.vy + 700f * dt)
+            val nx = l.x + l.vx * dt
+            if (level.tile((nx / TILE).toInt(), ((l.y - 3) / TILE).toInt()) != SOLID) l.x = nx
+            val ny = l.y + l.vy * dt
+            val under = level.tile((l.x / TILE).toInt(), (ny / TILE).toInt())
+            if (l.vy >= 0f && (under == SOLID || under == PLAT)) { l.y = (ny / TILE).toInt() * TILE.toFloat(); l.vy = 0f; l.vx = 0f }
+            else l.y = ny
+        }
+        for (l in loot) if (l.type == Drop.FOOD && hp < maxHp && abs(l.x - p.cx) < 11 && abs(l.y - (p.y + p.h)) < 20) {
+            val n = maxHp * .12f
+            heal(n)
+            say("+${n.toInt()}", p.cx, p.y - 6, 0x60FF80)
+            sound(Snd.HEAL)
+            l.y = 9999f
+            eaten = true
+        }
+        if (eaten) loot.removeAll { it.y > 9000f }
     }
 
     private fun updatePlayer(dt: Float) {
         invuln -= dt; hurtT -= dt; rollCd -= dt; comboGrace -= dt; rollCrit -= dt; hype -= dt; adrenaline -= dt
-        dropT -= dt; rangedCd -= dt; shootT -= dt
+        dropT -= dt; rangedCd -= dt; shootT -= dt; parryT -= dt; parryCd -= dt; guardBroken -= dt; counter -= dt
+        if (rushHits > 0) {
+            invuln = max(invuln, .1f)
+            if (input.take(Btn.MELEE)) mashed = true
+            for (b in Btn.values()) input.take(b)
+            updateFlurry(dt)
+            return
+        }
         skillCd -= dt * if (has("BIG LUNGS")) 1.43f else 1f
         recoverDelay -= dt
         if (recoverDelay <= 0f) recover = max(0f, recover - dt * 16f)
@@ -213,7 +285,10 @@ class Game(val save: Save, var rng: Random = Random.Default) {
         if (input.take(Btn.JUMP)) jumpBuf = .13f else jumpBuf -= dt
         if (input.take(Btn.ROLL) && rollCd <= 0f && rollT <= 0f) {
             if (dir != 0) face = dir
-            rollT = .32f; rollCd = .55f; perfectDone = false; swing = null; drinkT = 0f; slamming = false
+            rollT = .32f; rollCd = .55f; perfectDone = false; swing = null; drinkT = 0f; slamming = false; parryT = 0f
+            ghost(outfit().scarf)
+            val (danger, source) = threat()
+            if (danger) perfectDodge(source)
             sound(Snd.ROLL)
             dust(p.cx, p.y + p.h, 5)
         }
@@ -230,19 +305,28 @@ class Game(val save: Save, var rng: Random = Random.Default) {
             }
         }
         if (input.take(Btn.SKILL) && skillCd <= 0f && drinkT <= 0f) useSkill()
+        if (input.take(Btn.PARRY)) startParry()
+        val wasGuarding = guarding
+        guarding = input.down(Btn.PARRY) && p.ground && rollT <= 0f && drinkT <= 0f && !slamming && guardBroken <= 0f
+        if (guarding) { if (!wasGuarding) swing = null; stamina = max(0f, stamina - dt * 6f) }
         if (input.take(Btn.USE)) interact()
         val wantRanged = input.take(Btn.RANGED) || input.down(Btn.RANGED)
         val tappedMelee = input.take(Btn.MELEE)
 
-        val busy = rollT > 0f || drinkT > 0f
+        val busy = rollT > 0f || drinkT > 0f || guarding || guardBroken > 0f
+        if (tappedMelee && flurryT > 0f) { startFlurry(); return }
         if (tappedMelee && !busy) {
             if (!p.ground && input.down(Btn.DOWN)) startSlam()
             else if (swing == null) startSwing() else queued = true
         }
         if (swing == null && input.down(Btn.MELEE) && !busy && !slamming) startSwing()
+        // Hold THROW in mid air to slow time and line the shot up.
+        aiming = !p.ground && input.down(Btn.RANGED) && stamina > 0f && !busy
+        if (aiming) { stamina = max(0f, stamina - dt * 45f); p.vy = min(p.vy, 40f) }
+        else if (!guarding && parryT <= 0f) stamina = min(100f, stamina + dt * (28f + stats[2] * 4f))
         if (wantRanged && rangedCd <= 0f && !busy && swing == null) shoot()
 
-        val speed = (if (has("FRESH KICKS")) 140f else 118f) * (if (hype > 0f) 1.15f else 1f)
+        val speed = (if (has("FRESH KICKS")) 140f else 118f) * (if (hype > 0f) 1.15f else 1f) * (if (guarding) .35f else 1f)
         val s = swing
         if (rollT > 0f) {
             rollT -= dt
@@ -250,7 +334,7 @@ class Game(val save: Save, var rng: Random = Random.Default) {
             if (has("SPIKY ROLL")) for (e in enemies) if (!e.dead && e.overlaps(p.x, p.y, p.w, p.h) && e.flash <= 0f) {
                 hurtEnemy(e, 14f * power(), false, face)
             }
-            if ((rollT * 30).toInt() % 2 == 0) parts.add(Particle(p.cx, p.cy, 0f, 0f, .18f, outfit().scarf, 4, 0f))
+            if (ghosts.isEmpty() || ghosts.last().t < .23f) ghost(if (perfectDone) 0x40F0D0 else outfit().scarf)
         } else if (s != null) {
             swingT += dt
             val rate = attackRate()
@@ -313,14 +397,15 @@ class Game(val save: Save, var rng: Random = Random.Default) {
 
     private fun attackRate(): Float {
         var r = melee.speed
-        if (meleeAffix == 3) r *= .8f
         if (hype > 0f) r *= .55f
         if (adrenaline > 0f) r *= .8f
         return r
     }
 
+    fun swingRate() = attackRate()
+
     private fun startSwing() {
-        val moves = Moves.of(melee.style)
+        val moves = Moves.of(melee.weapon.style)
         combo = if (swing != null || comboGrace > 0f) (combo + 1) % moves.size else 0
         swing = moves[combo]
         swingT = 0f; struck = false; queued = false
@@ -341,6 +426,7 @@ class Game(val save: Save, var rng: Random = Random.Default) {
         shake = max(shake, 4f)
         sound(Snd.BOOM)
         dust(p.cx, p.y + p.h, 14)
+        rings.add(Ring(p.cx, p.y + p.h - 4, 0xFFFFFF, 40f))
         for (e in enemies) if (!e.dead && abs(e.cx - p.cx) < 40 && abs(e.cy - p.cy) < 30) {
             hurtEnemy(e, 22f * power() * (1 + depth * .1f), false, if (e.cx > p.cx) 1 else -1, true)
         }
@@ -370,30 +456,35 @@ class Game(val save: Save, var rng: Random = Random.Default) {
         Crit.BLEEDING -> e.bleed > 0f
         Crit.BURNING -> e.burn > 0f
         Crit.CLOSE -> abs(e.cx - p.cx) < 30f
+        Crit.FROZEN -> e.freeze > 0f
+        Crit.SOAKED -> e.soak > 0f
+        Crit.GREASED -> e.grease > 0f
+        Crit.PARRIED -> counter > 0f
         Crit.BOUNCED, Crit.FAR, Crit.RETURNING -> false
     }
 
     private fun strike(s: Swing) {
-        val w = melee
+        val g = melee
+        val w = g.weapon
         sound(Snd.SWING)
-        val reach = w.reach * (if (combo == 2) 1.2f else 1f)
+        val reach = g.reach * (if (combo == 2) 1.2f else 1f)
         val x0 = if (face > 0) p.x else p.x + p.w - reach - p.w
         val y0 = p.y - 4 - s.tall
         val boxH = p.h + 6 + s.tall
         val targets = enemies.filter { !it.dead && it.overlaps(x0, y0, reach + p.w, boxH) }
         when (w.style) {
-            Style.SPEAR -> zaps.add(Zap(p.cx, p.y + 13, p.cx + face * reach, p.y + 13, w.color))
-            Style.HORN -> for (i in 0..18) parts.add(Particle(p.cx + face * 10, p.y + 9, face * (110f + rng.nextFloat() * 160f), rng.nextFloat() * 110f - 55f, .3f, w.color, 2, 0f, true))
-            else -> slashes.add(Slash(p.cx, p.y + 11, face, s.from, s.to, reach * .9f + 4f, w.color,
-            if (w.style == Style.HEAVY) 11f else if (w.style == Style.WHIP) 3f else 7f))
+            Style.SPEAR -> { zaps.add(Zap(p.cx, p.y + 13, p.cx + face * reach, p.y + 13, w.color)); slashes.add(Slash(p.cx + face * reach * .5f, p.y + 13, face, 120f, 60f, reach * .5f, w.color, 4f)) }
+            Style.HORN -> for (i in 0..26) parts.add(Particle(p.cx + face * 10, p.y + 9, face * (110f + rng.nextFloat() * 160f), rng.nextFloat() * 110f - 55f, .3f, w.color, 1 + i % 3, 0f, true))
+            else -> slashes.add(Slash(p.cx, p.y + 11, face, s.from, s.to, reach * .9f + 5f, w.color,
+                if (w.style == Style.HEAVY) 13f else if (w.style == Style.WHIP) 3f else 8f))
         }
-        var dmg = w.dmg * s.mul * power() * (1f + meleeLevel * .14f) * (if (meleeAffix == 2) 1.25f else 1f)
+        val dmg = w.dmg * s.mul * power() * g.quality * statBoost(w.vibe)
         var heavyHit = w.style == Style.HEAVY || combo == 2
         for (e in targets) {
             var crit = isCrit(w.crit, e, face, targets.size, combo)
             if (slow > 0f) crit = true
             if (w.crit == Crit.STUNNED && combo == 2) heavyHit = true
-            hurtEnemy(e, dmg, crit, face, heavyHit, meleeAffix)
+            hurtEnemy(e, dmg, crit, face, heavyHit, g)
         }
         for (c in level.crates.toList()) if (c.x < x0 + reach + p.w && c.x + 16 > x0 && c.y > y0 && c.y - 16 < y0 + boxH) smash(c)
         if (has("REFLECT") || w.style == Style.HEAVY) for (sh in shots) {
@@ -409,37 +500,51 @@ class Game(val save: Save, var rng: Random = Random.Default) {
         burst(c.x + 8, c.y - 8, 0xB07840, 12, 90f, false)
         sound(Snd.HIT)
         dropAura(c.x + 8, c.y - 8, 2 + rng.nextInt(3))
+        if (rng.nextFloat() < .2f) drop(Loot(c.x + 8, c.y - 4, Drop.FOOD))
     }
 
     private fun shoot() {
-        val w = ranged
-        val rate = w.speed * (if (rangedAffix == 3) .8f else 1f) * (if (hype > 0f) .55f else 1f)
-        val dmg = w.dmg * power() * (1f + rangedLevel * .14f) * (if (rangedAffix == 2) 1.25f else 1f)
+        val g = ranged
+        val w = g.weapon
+        val rate = g.speed * (if (hype > 0f) .55f else 1f)
+        val dmg = w.dmg * power() * g.quality * statBoost(w.vibe)
         val x = p.cx + face * 8
         val y = p.y + 8
-        val shot = when (w.style) {
-            Style.BALL -> Shot(x, y, face * 210f, -110f, ShotType.BALL, true, dmg, w.color).also { it.bounces = 3; it.life = 1.8f }
-            Style.BOOMERANG -> Shot(x, y + 3, face * 290f, 0f, ShotType.BOOMERANG, true, dmg, w.color).also { it.life = 1.6f }
-            else -> Shot(x, y + 3, face * 390f, 0f, ShotType.PELLET, true, dmg, w.color).also { it.life = .9f }
+        fun add(vy: Float, lift: Float = 0f, mul: Float = 1f) {
+            val shot = when (w.style) {
+                Style.BALL -> Shot(x, y, face * 210f, -110f + lift, ShotType.BALL, true, dmg * mul, w.color).also { it.bounces = 3; it.life = 1.8f }
+                Style.BOOMERANG -> Shot(x, y + 3 + lift * .1f, face * 290f, 0f, ShotType.BOOMERANG, true, dmg * mul, w.color).also { it.life = 1.6f }
+                Style.LOB -> Shot(x, y, face * 190f, -150f + lift, ShotType.BOMB, true, dmg * mul, w.color)
+                else -> Shot(x, y + 3, face * 390f, vy + lift * .3f, ShotType.PELLET, true, dmg * mul, w.color).also { it.life = .9f }
+            }
+            shot.crit = w.crit
+            shot.gear = g
+            newShots.add(shot)
         }
-        shot.crit = w.crit
-        shot.affix = rangedAffix
-        newShots.add(shot)
-        rangedCd = (if (w.style == Style.BOOMERANG) .9f else if (w.style == Style.BALL) .65f else .42f) * rate
+        if (w.style == Style.SPREAD) for (a in -1..1) add(a * 70f) else add(0f)
+        if (g.has(Trait.DOUBLE)) add(0f, -60f, .6f)
+        rangedCd = when (w.style) {
+            Style.BOOMERANG -> .9f
+            Style.BALL -> .65f
+            Style.LOB -> .8f
+            Style.SPREAD -> .6f
+            else -> .42f
+        } * rate
         shootT = .18f
         sound(Snd.SWING)
     }
 
     private fun useSkill() {
         skillCd = skill.cool
-        val scale = power() * (1f + depth * .16f)
+        val scale = power() * (1f + depth * .16f) * statBoost(Vibe.FOCUS)
         sound(Snd.BOOM)
         when (skill.name) {
             "SODA BOMB" -> newShots.add(Shot(p.cx, p.y + 4, face * 170f, -190f, ShotType.BOMB, true, 48f * scale, skill.color))
             "ICE BAG" -> {
                 for (e in enemies) if (!e.dead && abs(e.cx - p.cx) < 100 && abs(e.cy - p.cy) < 70) {
                     hurtEnemy(e, 14f * scale, false, face)
-                    e.freeze = if (e.kind == Kind.BOSS) 1f else 2.6f
+                    applyStatus(e, Status.FREEZE)
+                    if (e.kind != Kind.BOSS) e.freeze = max(e.freeze, 2.6f)
                 }
                 burst(p.cx, p.cy, skill.color, 40, 160f, true)
             }
@@ -464,6 +569,7 @@ class Game(val save: Save, var rng: Random = Random.Default) {
                     zaps.add(Zap(x, y, e.cx, e.cy, skill.color))
                     x = e.cx; y = e.cy
                     hurtEnemy(e, 34f * scale, false, face, true)
+                    applyStatus(e, Status.SHOCK)
                 }
                 if (targets.isEmpty()) skillCd = 1f
             }
@@ -474,42 +580,21 @@ class Game(val save: Save, var rng: Random = Random.Default) {
 
     private fun interact() {
         val item = nearbyLoot()
-        if (item != null) {
-            loot.remove(item)
-            if (item.skill >= 0) {
-                skill = Content.skills[item.skill]; skillCd = 0f
-                say(skill.name, p.cx, p.y - 10, skill.color)
-            } else {
-                val w = Content.weapons[item.weapon]
-                if (w.style == Style.BALL || w.style == Style.SHOT || w.style == Style.BOOMERANG) {
-                    ranged = w; rangedAffix = item.affix; rangedLevel = item.level
-                } else {
-                    melee = w; meleeAffix = item.affix; meleeLevel = item.level; swing = null
-                }
-                say("${Affix.names[item.affix]} ${w.name}".trim(), p.cx, p.y - 10, Affix.colors[item.affix])
-                announce(w.crit.text)
-            }
-            sound(Snd.PICK)
-            return
-        }
+        if (item != null) { take(item); return }
         val chest = nearbyChest() ?: return
         level.chests.remove(chest)
         sound(Snd.PICK)
         burst(chest.x + 8, chest.y - 8, 0xFFD040, 20, 100f, true)
         dropAura(chest.x + 8, chest.y - 10, 6 + depth)
-        if (rng.nextFloat() < .25f) {
-            val s = Content.skills.indices.filter { save.has(Content.skills[it].name, Content.skills[it].cost) }.random(rng)
-            loot.add(Loot(chest.x + 8, chest.y, -1, s, 0, 0))
-        } else {
-            val w = Content.weapons.indices.filter { it > 0 && save.has(Content.weapons[it].name, Content.weapons[it].cost) }.random(rng)
-            val affix = if (rng.nextFloat() < .7f) 1 + rng.nextInt(Affix.names.size - 1) else 0
-            loot.add(Loot(chest.x + 8, chest.y, w, -1, affix, depth / 2 + 1))
-        }
+        if (rng.nextFloat() < .2f) {
+            val k = Content.skills.indices.filter { save.has(Content.skills[it].name, Content.skills[it].cost) }.random(rng)
+            drop(Loot(chest.x + 8, chest.y - 4, Drop.SKILL, skill = k))
+        } else drop(Loot(chest.x + 8, chest.y - 4, Drop.GEAR, gear = randomGear(depth / 2 + 1, .08f + depth * .02f)))
     }
 
-    fun hurtEnemy(e: Enemy, amount: Float, critical: Boolean, dir: Int, heavyHit: Boolean = false, affix: Int = 0) {
+    fun hurtEnemy(e: Enemy, amount: Float, critical: Boolean, dir: Int, heavyHit: Boolean = false, gear: Gear? = null) {
         if (e.dead) return
-        var dmg = amount
+        var dmg = amount * synergy(e, gear)
         if (critical) dmg *= if (has("CRIT DIARY")) 2.8f else 2f
         val blocked = e.kind == Kind.BOUNCER && e.face == -dir && e.state != State.STUN && e.freeze <= 0f && !heavyHit
         if (blocked) {
@@ -524,35 +609,26 @@ class Game(val save: Save, var rng: Random = Random.Default) {
         sound(if (critical) Snd.CRIT else Snd.HIT)
         freezeT = max(freezeT, if (critical) .075f else if (heavyHit) .055f else .032f)
         shake = max(shake, if (critical) 3.5f else if (heavyHit) 2.5f else 1f)
-        for (i in 0 until (if (critical) 12 else 6)) {
-            parts.add(Particle(e.cx, e.cy, dir * (30f + rng.nextFloat() * 130f), rng.nextFloat() * 160f - 110f, .35f,
+        for (i in 0 until (if (critical) 14 else 7)) {
+            parts.add(Particle(e.cx, e.cy, dir * (30f + rng.nextFloat() * 150f), rng.nextFloat() * 160f - 110f, .4f,
                 if (critical) 0xFFE040 else 0xFF4060, if (i % 3 == 0) 2 else 1, 300f, true))
         }
         if (recover > 0f) {
-            val heal = min(recover, n * .22f)
-            recover -= heal
-            hp = min(maxHp, hp + heal)
+            val back = min(recover, n * .22f)
+            recover -= back
+            heal(back)
         }
-        if (affix == 4) hp = min(maxHp, hp + 1f)
-        if (affix == 1 || (has("HOT SAUCE") && rng.nextFloat() < .25f)) e.burn = 2.5f
-        if (has("PAPER CUTS") && rng.nextFloat() < .25f) e.bleed = 2.5f
-        if ((affix == 6 && rng.nextFloat() < .3f) || (has("BRAIN FREEZE") && rng.nextFloat() < .12f)) {
-            e.freeze = if (e.kind == Kind.BOSS) .5f else 1.6f
-        }
-        if (affix == 5) {
-            val other = enemies.firstOrNull { it !== e && !it.dead && abs(it.cx - e.cx) < 70 && abs(it.cy - e.cy) < 40 }
-            if (other != null) {
-                zaps.add(Zap(e.cx, e.cy, other.cx, other.cy, 0xF0F060))
-                hurtEnemy(other, amount * .4f, false, dir)
-            }
-        }
-        if (e.hp <= 0) { kill(e); return }
+        if (has("HOT SAUCE") && rng.nextFloat() < .25f) applyStatus(e, Status.BURN)
+        if (has("PAPER CUTS") && rng.nextFloat() < .25f) applyStatus(e, Status.BLEED)
+        if (has("BRAIN FREEZE") && rng.nextFloat() < .12f) applyStatus(e, Status.FREEZE)
+        if (gear != null && !e.dead) onHit(e, gear, amount, dir, heavyHit)
+        if (e.hp <= 0) { kill(e); if (gear != null) onKill(e, gear); return }
         if (blocked) return
         if (e.kind == Kind.BOSS) return
         if (e.kind.heavy) {
             e.breach += n
             if (e.breach > e.maxHp * .4f) { e.breach = 0; e.state = State.STUN; e.t = 1.1f; say("STUNNED", e.cx, e.y - 14, 0x80E0FF) }
-        } else {
+        } else if (e.state != State.STUN || e.t < .5f) {
             e.state = State.STUN
             e.t = if (heavyHit) .45f else .2f
             e.vx = dir * if (heavyHit) 150f else 70f
@@ -560,17 +636,23 @@ class Game(val save: Save, var rng: Random = Random.Default) {
         }
     }
 
+    private val corpses = HashSet<Enemy>()
+
     private fun kill(e: Enemy) {
+        // Status reactions can land a second lethal blow on the same foe.
+        if (!corpses.add(e)) return
+        e.hp = min(e.hp, 0)
         kos++; save.kos++
         sound(Snd.KILL)
         shake = max(shake, 3f)
         val colors = intArrayOf(0xFF4060, 0x40F0D0, 0xFFD040)
-        for (i in 0 until 22) {
-            parts.add(Particle(e.cx, e.cy, rng.nextFloat() * 240f - 120f, rng.nextFloat() * -200f + 40f, .7f,
-                colors[i % 3], 1 + i % 2, 420f))
+        for (i in 0 until 26) {
+            parts.add(Particle(e.cx, e.cy, rng.nextFloat() * 260f - 130f, rng.nextFloat() * -220f + 40f, .9f,
+                colors[i % 3], 1 + i % 3, 420f, i % 4 == 0, true))
         }
+        rings.add(Ring(e.cx, e.cy, 0xFFFFFF, 24f))
         dropAura(e.cx, e.cy, (e.kind.aura * (if (e.elite) 4 else 1) * (1f + save.heat * .25f)).toInt())
-        if (has("LEECH BAND")) hp = min(maxHp, hp + 3f)
+        if (has("LEECH BAND")) heal(3f)
         if (has("ADRENALINE")) adrenaline = 3f
         if (has("DOMINO")) {
             burst(e.cx, e.cy, 0xFF8040, 20, 140f, true)
@@ -584,7 +666,12 @@ class Game(val save: Save, var rng: Random = Random.Default) {
             flasks = maxFlasks
             for (o in enemies) if (o !== e && !o.dead) o.hp = 0
             shots.removeAll { !it.friendly }
-        } else if (e.elite && rng.nextFloat() < (if (mod == Mod.ELITE) .5f else .3f)) blueprint()
+            drop(Loot(e.cx, e.cy, Drop.GEAR, gear = randomGear(depth / 2 + 2, .5f)), -40f)
+            drop(Loot(e.cx, e.cy, Drop.SHARD), 40f)
+        } else {
+            if (e.elite && rng.nextFloat() < (if (mod == Mod.ELITE) .5f else .3f)) blueprint()
+            if (rng.nextFloat() < (if (e.elite) .7f else .05f)) drop(Loot(e.cx, e.cy, Drop.GEAR, gear = randomGear(depth / 2 + 1, if (e.elite) .2f else 0f)))
+        }
     }
 
     /** Permanently unlocks one random locked item. */
@@ -610,18 +697,19 @@ class Game(val save: Save, var rng: Random = Random.Default) {
         }
     }
 
-    /** Returns true if the hit landed. Rolling early into an attack counts as a perfect dodge. */
-    fun hurtPlayer(amount: Float, fromDir: Int, ignoreRoll: Boolean = false, hazard: Boolean = false): Boolean {
+    /**
+     * Returns true if the hit was "used up" (it hurt, or was blocked or parried). Rolling into an attack is a
+     * perfect dodge. Attacks that are not [blockable] have to be avoided.
+     */
+    fun hurtPlayer(amount: Float, fromDir: Int, ignoreRoll: Boolean = false, hazard: Boolean = false,
+                   source: Enemy? = null, shot: Shot? = null, blockable: Boolean = true): Boolean {
         if (screen != Screen.PLAY) return false
+        if (rushHits > 0 && !hazard) return false
         if (rollT > 0f && !ignoreRoll) {
-            if (rollT > .14f && !perfectDone) {
-                perfectDone = true; slow = .5f; rollCrit = 1.5f; save.perfects++
-                say("PERFECT!", p.cx, p.y - 14, 0x40F0D0)
-                sound(Snd.CRIT)
-                skillCd -= 1.5f
-            }
+            if (rollT > .14f) perfectDodge(source)
             return false
         }
+        if (blockable && !hazard && defend(amount, fromDir, source, shot)) return true
         if (invuln > 0f) return false
         var dmg = amount
         if (!hazard) dmg *= (1f + depth * .08f + save.heat * .18f)
@@ -633,6 +721,7 @@ class Game(val save: Save, var rng: Random = Random.Default) {
         invuln = if (has("HEADBAND")) 1.4f else .8f
         hurtT = .22f
         drinkT = 0f
+        flurryT = 0f; flurryTarget = null; rushHits = 0
         if (fromDir != 0) { p.vx = fromDir * 140f; p.vy = -110f; swing = null }
         slamming = false
         shake = max(shake, 6f)
@@ -700,20 +789,23 @@ class Game(val save: Save, var rng: Random = Random.Default) {
                     if (e.dead || e in s.hit || !e.overlaps(s.x - 4, s.y - 4, 8f, 8f)) continue
                     if (s.type == ShotType.BOMB) { explode(s); break }
                     val critical = when (s.crit) {
+                        null -> false
                         Crit.BOUNCED -> s.bounces < 3
                         Crit.FAR -> abs(s.x - s.startX) > 110f
                         Crit.RETURNING -> returning
-                        else -> false
+                        else -> isCrit(s.crit!!, e, if (s.vx >= 0) 1 else -1, 1, 0)
                     } || slow > 0f
                     s.hit.add(e)
-                    hurtEnemy(e, s.dmg, critical, if (s.vx >= 0) 1 else -1, false, s.affix)
-                    if (s.type == ShotType.PELLET || s.type == ShotType.ORB || s.type == ShotType.LOB || s.type == ShotType.RAIN) { s.life = 0f; break }
+                    hurtEnemy(e, s.dmg, critical, if (s.vx >= 0) 1 else -1, false, s.gear)
+                    val pierces = s.gear?.has(Trait.PIERCE) == true
+                    if (!pierces && (s.type == ShotType.PELLET || s.type == ShotType.ORB || s.type == ShotType.LOB || s.type == ShotType.RAIN)) { s.life = 0f; break }
                 }
                 for (c in level.crates.toList()) if (s.x > c.x && s.x < c.x + 16 && s.y > c.y - 16 && s.y < c.y) smash(c)
             } else {
                 val r = if (s.type == ShotType.SHOCK) 6f else 3f
-                if (p.overlaps(s.x - r, s.y - r, r * 2, r * 2) && hurtPlayer(s.dmg, if (s.vx >= 0) 1 else -1)) {
-                    if (s.type != ShotType.SHOCK && s.type != ShotType.BOUNCE) s.life = 0f
+                if (p.overlaps(s.x - r, s.y - r, r * 2, r * 2)) {
+                    val used = hurtPlayer(s.dmg, if (s.vx >= 0) 1 else -1, shot = s, blockable = s.type != ShotType.SHOCK)
+                    if (used && !s.friendly && s.type != ShotType.SHOCK && s.type != ShotType.BOUNCE) s.life = 0f
                 }
             }
         }
@@ -725,23 +817,25 @@ class Game(val save: Save, var rng: Random = Random.Default) {
         s.life = 0f
         sound(Snd.BOOM)
         shake = max(shake, 5f)
-        burst(s.x, s.y, 0xFF8040, 36, 170f, true)
+        val g = s.gear
+        val color = if (g != null) s.color else 0xFF8040
+        burst(s.x, s.y, color, 36, 170f, true)
         burst(s.x, s.y, 0xFFF0A0, 14, 90f, true)
+        rings.add(Ring(s.x, s.y, color, 44f))
         for (e in enemies) if (!e.dead && abs(e.cx - s.x) < 46 && abs(e.cy - s.y) < 40) {
-            hurtEnemy(e, s.dmg, false, if (e.cx > s.x) 1 else -1, true)
+            hurtEnemy(e, s.dmg, s.crit == Crit.BURNING && e.burn > 0f, if (e.cx > s.x) 1 else -1, g == null, g)
         }
     }
 
     private fun updateWorld(dt: Float) {
-        for (q in parts) { q.life -= dt; q.vy += q.gravity * dt; q.x += q.vx * dt; q.y += q.vy * dt }
+        for (q in parts) {
+            q.life -= dt; q.vy += q.gravity * dt; q.x += q.vx * dt; q.y += q.vy * dt
+            if (q.bounce && q.vy > 0f && level.tile((q.x / TILE).toInt(), (q.y / TILE).toInt()) == SOLID) {
+                q.y -= q.vy * dt; q.vy = -q.vy * .45f; q.vx *= .7f
+            }
+        }
         parts.removeAll { it.life <= 0f }
         while (parts.size > 500) parts.removeAt(0)
-        for (f in floaters) { f.life -= dt; f.y -= dt * 28f }
-        floaters.removeAll { it.life <= 0f }
-        for (s in slashes) s.t += dt
-        slashes.removeAll { it.t > .14f }
-        for (z in zaps) z.t -= dt
-        zaps.removeAll { it.t <= 0f }
 
         val reach = if (has("MAGNET")) 130f else 45f
         for (o in orbs) {
@@ -774,7 +868,7 @@ class Game(val save: Save, var rng: Random = Random.Default) {
             if (e != null) {
                 t.life = 0f
                 hurtEnemy(e, 18f * power() * (1 + depth * .16f), false, 1)
-                if (!e.dead) { e.bleed = 4f; e.state = State.STUN; e.t = if (e.kind == Kind.BOSS) .5f else 1.6f }
+                if (!e.dead) { applyStatus(e, Status.BLEED); e.bleed = 4f; e.state = State.STUN; e.t = if (e.kind == Kind.BOSS) .5f else 1.6f }
             }
         }
         traps.removeAll { it.life <= 0f }

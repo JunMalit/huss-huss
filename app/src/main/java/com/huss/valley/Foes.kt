@@ -104,18 +104,7 @@ object Foes {
         val dx = g.p.cx - e.cx
         val dy = g.p.cy - e.cy
         if (abs(dx) > g.viewWidth * .8f && e.state == State.IDLE) return
-        if (e.burn > 0f || e.bleed > 0f) {
-            e.tick -= dt
-            if (e.tick <= 0f) {
-                e.tick = .4f
-                val n = (if (e.burn > 0f) 4 else 0) + (if (e.bleed > 0f) 3 else 0) + g.depth / 2
-                e.hp -= n
-                g.say("$n", e.cx + 6, e.y, if (e.burn > 0f) 0xFF8030 else 0xD03050)
-                if (e.hp <= 0) { e.hp = 1; g.hurtEnemy(e, 5f, false, 1); return }
-            }
-            e.burn -= dt
-            e.bleed -= dt
-        }
+        if (!g.tickStatus(e, dt)) return
         if (e.freeze > 0f) {
             e.freeze -= dt
             fall(g, e, dt)
@@ -232,7 +221,7 @@ object Foes {
                 g.sound(Snd.BOOM)
                 g.shake = max(g.shake, 5f)
                 g.burst(e.cx, e.cy, 0xFF8040, 40, 160f, true)
-                if (abs(g.p.cx - e.cx) < 40 && abs(g.p.cy - e.cy) < 36) g.hurtPlayer(e.kind.dmg.toFloat(), toPlayer(g, e))
+                if (abs(g.p.cx - e.cx) < 40 && abs(g.p.cy - e.cy) < 36) g.hurtPlayer(e.kind.dmg.toFloat(), toPlayer(g, e), source = e, blockable = false)
                 e.hp = 0
             }
             else -> {}
@@ -247,16 +236,16 @@ object Foes {
                 e.vx = dir * 70f
                 val reach = e.w + 14f
                 val x = if (dir > 0) e.x else e.x + e.w - reach
-                if (!e.struck && g.p.overlaps(x, e.y, reach, e.h)) e.struck = g.hurtPlayer(dmg, dir)
+                if (!e.struck && g.p.overlaps(x, e.y, reach, e.h)) e.struck = g.hurtPlayer(dmg, dir, source = e)
             }
             Kind.GYMBRO -> {
                 e.vx = dir * 210f
-                if (!e.struck && e.overlaps(g.p.x, g.p.y, g.p.w, g.p.h)) e.struck = g.hurtPlayer(dmg, dir)
+                if (!e.struck && e.overlaps(g.p.x, g.p.y, g.p.w, g.p.h)) e.struck = g.hurtPlayer(dmg, dir, source = e)
                 if (g.rng.nextFloat() < .4f) g.dust(e.cx, e.y + e.h, 1)
                 if (e.wall) { e.state = State.STUN; e.t = 1f }
             }
             Kind.BURGER, Kind.NOTIF -> {
-                if (!e.struck && e.overlaps(g.p.x, g.p.y, g.p.w, g.p.h)) e.struck = g.hurtPlayer(dmg, dir)
+                if (!e.struck && e.overlaps(g.p.x, g.p.y, g.p.w, g.p.h)) e.struck = g.hurtPlayer(dmg, dir, source = e)
             }
             else -> {}
         }
@@ -282,7 +271,11 @@ object Foes {
         val dir = toPlayer(g, e)
         val dmg = e.kind.dmg.toFloat()
         when (e.state) {
-            State.IDLE, State.CHASE, State.STUN -> {
+            State.STUN -> {
+                e.vx *= .8f
+                if (e.t <= 0f) { e.state = State.CHASE; e.t = .5f }
+            }
+            State.IDLE, State.CHASE -> {
                 e.face = dir
                 e.vx = if (abs(dx) > 60f) dir * e.kind.speed else 0f
                 if (e.t <= 0f) {
@@ -314,7 +307,7 @@ object Foes {
         e.walk += abs(e.vx) * dt
         if (e.overlaps(g.p.x, g.p.y, g.p.w, g.p.h)) {
             val heavy = e.state == State.ACT && (e.pattern == Pattern.CHARGE || e.pattern == Pattern.LEAP)
-            if (heavy) g.hurtPlayer(dmg, dir)
+            if (heavy) g.hurtPlayer(dmg, dir, source = e, blockable = false)
         }
     }
 

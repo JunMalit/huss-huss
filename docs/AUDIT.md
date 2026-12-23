@@ -1,12 +1,14 @@
-# Audit, v2
+# Audit, v3
 
-## Found in v1
-- Art: static string sprites and flat rectangles. Now: posable skeleton rig with outline and rim light, scarf, parallax, lighting.
-- Combat: one instant hitbox, no anticipation, no hit feedback. Now: combos, hit-stop, shake, numbers, telegraphs, crits.
-- Controls: four fixed buttons. Now: floating stick, multi-touch buttons, keyboard and gamepad.
-- Every CI build had a new debug key, so updates could not install over each other. Now: fixed key in app/debug.keystore.
-  It is public, so use it only for sideloading your own builds.
-- No sound, no pause.
+## New in v3
+- Art redrawn at twice the resolution in each direction, with lit sprites, rim light and new scenery.
+- Flurry rush, parry, guard, air aim.
+- New weapons and shields, rolled traits, status reactions, Vibe Shards, droppable gear.
+- v2 saves load unchanged.
+
+## Verified for v3
+Game code compiled with Kotlin 2.0.21 and ran headless. MainActivity.kt and the Android build were not
+compiled here: Build APK is the first real check. Speed on a phone and balance are untested.
 
 ## Workflow notes
 - extract.yml does replace files (`unzip -o`, `git add -A`).
@@ -15,9 +17,5 @@
 - Uploading a zip identical to the repo makes `git commit` fail (harmless).
 - `.github/workflows/test.txt` is a stray file and can be deleted.
 
-## Not verified
-This version was written without compiling or running it. If Build APK fails, the first `e:` lines of the log are what matter.
-Balance is untuned: numbers live in Content.kt and Entities.kt.
-
 ## Next
-Tune difficulty after playing, hand-tune boss tells, more chunks per district, mid-run save.
+Tune timing windows and difficulty after playing.

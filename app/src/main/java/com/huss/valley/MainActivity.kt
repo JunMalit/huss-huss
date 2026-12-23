@@ -67,7 +67,7 @@ class MainActivity : Activity() {
 class GameView(context: Context) : View(context) {
     private val prefs = context.getSharedPreferences("huss", Context.MODE_PRIVATE)
     private val app = App(Save.decode(prefs.getString("save2", null)))
-    private var frame = Bitmap.createBitmap(432, VH, Bitmap.Config.ARGB_8888)
+    private var frame = Bitmap.createBitmap(432 * SS, VH * SS, Bitmap.Config.ARGB_8888)
     private val paint = Paint().apply { isFilterBitmap = false }
     private val dst = RectF()
     private var last = 0L
@@ -149,13 +149,13 @@ class GameView(context: Context) : View(context) {
         last = now
 
         val w = (width * VH / height).coerceIn(400, 520)
-        if (frame.width != w) frame = Bitmap.createBitmap(w, VH, Bitmap.Config.ARGB_8888)
+        if (frame.width != w * SS) frame = Bitmap.createBitmap(w * SS, VH * SS, Bitmap.Config.ARGB_8888)
         app.resize(w)
         app.frame(dt)
         audio()
         if (app.dirty) persist()
 
-        frame.setPixels(app.gfx.px, 0, w, 0, 0, w, VH)
+        frame.setPixels(app.gfx.px, 0, app.gfx.pw, 0, 0, app.gfx.pw, app.gfx.ph)
         val s = min(width / w.toFloat(), height / VH.toFloat())
         dst.set((width - w * s) / 2, (height - VH * s) / 2, (width + w * s) / 2, (height + VH * s) / 2)
         canvas.drawColor(Color.BLACK)
@@ -191,6 +191,7 @@ class GameView(context: Context) : View(context) {
         KeyEvent.KEYCODE_I, KeyEvent.KEYCODE_BUTTON_R1 -> Btn.SKILL
         KeyEvent.KEYCODE_H, KeyEvent.KEYCODE_BUTTON_L1 -> Btn.HEAL
         KeyEvent.KEYCODE_E, KeyEvent.KEYCODE_BUTTON_R2 -> Btn.USE
+        KeyEvent.KEYCODE_F, KeyEvent.KEYCODE_BUTTON_L2 -> Btn.PARRY
         else -> null
     }
 

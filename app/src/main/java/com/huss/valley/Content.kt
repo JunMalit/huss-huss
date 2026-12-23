@@ -1,16 +1,33 @@
 package com.huss.valley
 
-enum class Style { BLADE, DAGGER, HEAVY, SPEAR, WHIP, BALL, BOOMERANG, SHOT, HORN }
+enum class Style {
+    BLADE, DAGGER, HEAVY, SPEAR, WHIP, BALL, BOOMERANG, SHOT, HORN, LOB, SPREAD, SHIELD;
+
+    val ranged get() = this == BALL || this == BOOMERANG || this == SHOT || this == LOB || this == SPREAD
+    val melee get() = !ranged && this != SHIELD
+}
+
+/** The three build colours. A Vibe Shard raises one; gear of that colour hits harder for it. */
+enum class Vibe(val title: String, val color: Int, val desc: String) {
+    RAGE("RAGE", 0xFF5060, "RED GEAR +15%. +8 HP"),
+    FOCUS("FOCUS", 0xB070FF, "PURPLE GEAR AND SKILLS +15%. +8 HP"),
+    CHILL("CHILL", 0x50E890, "GREEN GEAR +15%. +16 HP. MORE GUARD")
+}
+
+enum class Status { BURN, BLEED, FREEZE, SOAK, GREASE, SHOCK }
 enum class Crit(val text: String) {
     THIRD("3RD COMBO HIT CRITS"), BACK("CRITS FROM BEHIND"), AFTER_ROLL("CRITS JUST AFTER A ROLL"),
     STUNNED("CRITS STUNNED FOES"), TIP("CRITS AT MAX RANGE"), MULTI("CRITS WHEN HITTING 2+"),
     LOW("CRITS FOES UNDER HALF HP"), AIRBORNE("CRITS AIRBORNE FOES"), BLEEDING("CRITS BLEEDING FOES"),
     BURNING("CRITS BURNING FOES"), BOUNCED("CRITS AFTER A BOUNCE"), FAR("CRITS FROM FAR AWAY"),
-    RETURNING("CRITS ON THE WAY BACK"), CLOSE("CRITS UP CLOSE")
+    RETURNING("CRITS ON THE WAY BACK"), CLOSE("CRITS UP CLOSE"),
+    FROZEN("CRITS FROZEN FOES"), SOAKED("CRITS SOAKED FOES"), GREASED("CRITS GREASY FOES"),
+    PARRIED("CRITS AFTER A PARRY")
 }
 
 class Weapon(val name: String, val style: Style, val art: WeaponArt, val dmg: Int, val speed: Float,
-             val reach: Float, val crit: Crit, val color: Int, val cost: Int)
+             val reach: Float, val crit: Crit, val color: Int, val cost: Int,
+             val vibe: Vibe, val inflicts: Status? = null)
 
 class Skill(val name: String, val desc: String, val cool: Float, val color: Int, val cost: Int)
 class Perk(val name: String, val desc: String, val cost: Int, val stacks: Boolean = false)
@@ -39,20 +56,49 @@ object Content {
     const val MAX_HEAT = 5
 
     val weapons = listOf(
-        Weapon("BARE HANDS", Style.DAGGER, WeaponArt.NONE, 8, .9f, 16f, Crit.THIRD, 0xF0D0B0, 0),
-        Weapon("FOIL KATANA", Style.BLADE, WeaponArt.SWORD, 14, 1f, 30f, Crit.BACK, 0x90D8FF, 0),
-        Weapon("BASKETBALL", Style.BALL, WeaponArt.BALL, 14, 1f, 0f, Crit.BOUNCED, 0xFF9040, 0),
-        Weapon("FRYING PAN", Style.HEAVY, WeaponArt.PAN, 24, 1f, 28f, Crit.STUNNED, 0xFFC070, 120),
-        Weapon("TWIN SPORKS", Style.DAGGER, WeaponArt.DAGGER, 9, .8f, 20f, Crit.AFTER_ROLL, 0xC0FFF0, 150),
-        Weapon("JUMP ROPE", Style.WHIP, WeaponArt.ROPE, 12, 1f, 52f, Crit.TIP, 0xFF6090, 220),
-        Weapon("MOP SPEAR", Style.SPEAR, WeaponArt.SPEAR, 15, 1.05f, 44f, Crit.MULTI, 0xC0B0FF, 250),
-        Weapon("SLINGSHOT", Style.SHOT, WeaponArt.SLING, 13, 1f, 0f, Crit.FAR, 0xE0E0E0, 250),
-        Weapon("NEON BAT", Style.BLADE, WeaponArt.BAT, 16, 1.1f, 28f, Crit.AIRBORNE, 0x50FFC0, 320),
-        Weapon("FRISBEE", Style.BOOMERANG, WeaponArt.DISC, 13, 1f, 0f, Crit.RETURNING, 0xFF60A0, 350),
-        Weapon("CLEAVER", Style.BLADE, WeaponArt.CLEAVER, 15, 1.05f, 26f, Crit.BLEEDING, 0xFF5060, 420),
-        Weapon("SPARKLER", Style.DAGGER, WeaponArt.SPARK, 8, .85f, 24f, Crit.BURNING, 0xFFD040, 450),
-        Weapon("GYM PLATE", Style.HEAVY, WeaponArt.PLATE, 34, 1.3f, 26f, Crit.LOW, 0xB0B0E0, 550),
-        Weapon("AIRHORN", Style.HORN, WeaponArt.HORN, 18, 1.2f, 66f, Crit.CLOSE, 0xFFF0A0, 700))
+        Weapon("BARE HANDS", Style.DAGGER, WeaponArt.NONE, 8, .9f, 16f, Crit.THIRD, 0xF0D0B0, 0, Vibe.RAGE),
+        Weapon("FOIL KATANA", Style.BLADE, WeaponArt.SWORD, 14, 1f, 30f, Crit.BACK, 0x90D8FF, 0, Vibe.RAGE),
+        Weapon("BASKETBALL", Style.BALL, WeaponArt.BALL, 14, 1f, 0f, Crit.BOUNCED, 0xFF9040, 0, Vibe.FOCUS),
+        Weapon("FRYING PAN", Style.HEAVY, WeaponArt.PAN, 24, 1f, 28f, Crit.STUNNED, 0xFFC070, 120, Vibe.CHILL),
+        Weapon("TWIN SPORKS", Style.DAGGER, WeaponArt.DAGGER, 9, .8f, 20f, Crit.AFTER_ROLL, 0xC0FFF0, 150, Vibe.RAGE),
+        Weapon("JUMP ROPE", Style.WHIP, WeaponArt.ROPE, 12, 1f, 52f, Crit.TIP, 0xFF6090, 220, Vibe.FOCUS),
+        Weapon("MOP SPEAR", Style.SPEAR, WeaponArt.SPEAR, 15, 1.05f, 44f, Crit.MULTI, 0xC0B0FF, 250, Vibe.CHILL),
+        Weapon("SLINGSHOT", Style.SHOT, WeaponArt.SLING, 13, 1f, 0f, Crit.FAR, 0xE0E0E0, 250, Vibe.FOCUS),
+        Weapon("NEON BAT", Style.BLADE, WeaponArt.BAT, 16, 1.1f, 28f, Crit.AIRBORNE, 0x50FFC0, 320, Vibe.RAGE),
+        Weapon("FRISBEE", Style.BOOMERANG, WeaponArt.DISC, 13, 1f, 0f, Crit.RETURNING, 0xFF60A0, 350, Vibe.FOCUS),
+        Weapon("CLEAVER", Style.BLADE, WeaponArt.CLEAVER, 15, 1.05f, 26f, Crit.BLEEDING, 0xFF5060, 420, Vibe.RAGE, Status.BLEED),
+        Weapon("SPARKLER", Style.DAGGER, WeaponArt.SPARK, 8, .85f, 24f, Crit.BURNING, 0xFFD040, 450, Vibe.FOCUS, Status.BURN),
+        Weapon("GYM PLATE", Style.HEAVY, WeaponArt.PLATE, 34, 1.3f, 26f, Crit.LOW, 0xB0B0E0, 550, Vibe.CHILL),
+        Weapon("AIRHORN", Style.HORN, WeaponArt.HORN, 18, 1.2f, 66f, Crit.CLOSE, 0xFFF0A0, 700, Vibe.CHILL),
+
+        // Anything new goes on the end: the save stores these by position.
+        Weapon("PIZZA CUTTER", Style.DAGGER, WeaponArt.CUTTER, 9, .78f, 22f, Crit.BLEEDING, 0xFF8070, 260, Vibe.RAGE, Status.BLEED),
+        Weapon("HOCKEY STICK", Style.BLADE, WeaponArt.HOCKEY, 16, 1.05f, 34f, Crit.LOW, 0xC8E8FF, 300, Vibe.CHILL),
+        Weapon("SELFIE STICK", Style.SPEAR, WeaponArt.SELFIE, 14, .95f, 52f, Crit.TIP, 0x90E0FF, 340, Vibe.FOCUS),
+        Weapon("KEYTAR", Style.HEAVY, WeaponArt.KEYTAR, 26, 1.1f, 32f, Crit.MULTI, 0xFF60E0, 600, Vibe.FOCUS, Status.SHOCK),
+        Weapon("SNOW SHOVEL", Style.HEAVY, WeaponArt.SHOVEL, 25, 1.05f, 36f, Crit.FROZEN, 0xA0E8FF, 380, Vibe.CHILL),
+        Weapon("FROZEN TUNA", Style.BLADE, WeaponArt.TUNA, 15, 1.1f, 30f, Crit.SOAKED, 0x80D0FF, 420, Vibe.CHILL, Status.FREEZE),
+        Weapon("GLOWSTICKS", Style.DAGGER, WeaponArt.GLOW, 9, .75f, 23f, Crit.AFTER_ROLL, 0x70FF70, 320, Vibe.FOCUS),
+        Weapon("SKATEBOARD", Style.HEAVY, WeaponArt.BOARD, 29, 1.2f, 30f, Crit.AIRBORNE, 0xFFB040, 460, Vibe.RAGE),
+        Weapon("UMBRELLA", Style.SPEAR, WeaponArt.BROLLY, 15, 1f, 40f, Crit.PARRIED, 0xFF6080, 0, Vibe.CHILL),
+        Weapon("EXTINGUISHER", Style.HORN, WeaponArt.EXTING, 15, 1.15f, 60f, Crit.BURNING, 0xE8F8FF, 650, Vibe.CHILL, Status.SOAK),
+        Weapon("TRAFFIC CONE", Style.BLADE, WeaponArt.CONE, 17, 1.15f, 28f, Crit.STUNNED, 0xFF8030, 0, Vibe.CHILL),
+        Weapon("FAIRY LIGHTS", Style.WHIP, WeaponArt.LIGHTS, 11, .95f, 56f, Crit.GREASED, 0xFFE070, 500, Vibe.FOCUS, Status.SHOCK),
+        Weapon("PAINTBALL", Style.SHOT, WeaponArt.PAINT, 7, .5f, 0f, Crit.FAR, 0x60FF90, 450, Vibe.FOCUS),
+        Weapon("WATER BALLOON", Style.LOB, WeaponArt.BALLOON, 14, 1.2f, 0f, Crit.BURNING, 0x50A0FF, 0, Vibe.CHILL, Status.SOAK),
+        Weapon("DART SET", Style.SPREAD, WeaponArt.DART, 7, 1.1f, 0f, Crit.BLEEDING, 0xE0E8F0, 360, Vibe.RAGE),
+        Weapon("ROMAN CANDLE", Style.SHOT, WeaponArt.CANDLE, 11, 1.15f, 0f, Crit.GREASED, 0xFF7030, 480, Vibe.FOCUS, Status.BURN),
+        Weapon("VINYL RECORD", Style.BOOMERANG, WeaponArt.VINYL, 15, 1.1f, 0f, Crit.RETURNING, 0xC070FF, 520, Vibe.RAGE),
+        Weapon("FRY OIL", Style.LOB, WeaponArt.OIL, 10, 1.3f, 0f, Crit.FAR, 0xE8C040, 300, Vibe.RAGE, Status.GREASE),
+
+        // Shields: tap PARRY just as a hit lands, or hold it to guard.
+        Weapon("BIN LID", Style.SHIELD, WeaponArt.LID, 14, 1f, 0f, Crit.PARRIED, 0xB0C0D0, 0, Vibe.CHILL),
+        Weapon("STOP SIGN", Style.SHIELD, WeaponArt.STOP, 30, 1f, 0f, Crit.PARRIED, 0xFF4050, 400, Vibe.RAGE),
+        Weapon("DISCO MIRROR", Style.SHIELD, WeaponArt.MIRROR, 18, 1f, 0f, Crit.PARRIED, 0xE0F0FF, 500, Vibe.FOCUS),
+        Weapon("POOL FLOAT", Style.SHIELD, WeaponArt.FLOAT, 10, 1f, 0f, Crit.PARRIED, 0xFF80B0, 250, Vibe.CHILL, Status.SOAK))
+
+    val firstShield get() = weapons.indexOfFirst { it.style == Style.SHIELD }
+
 
     val skills = listOf(
         Skill("SODA BOMB", "THROWN EXPLOSION", 6f, 0xFF8040, 0),
@@ -87,7 +133,14 @@ object Content {
         Perk("ADRENALINE", "KOS SPEED UP ATTACKS", 320),
         Perk("SPARE FLASK", "+2 FLASKS NOW", 200),
         Perk("MAIN CHARACTER", "+30% DAMAGE AT FULL HP", 340),
-        Perk("SECOND WIND", "SURVIVE ONE KO", 600))
+        Perk("SECOND WIND", "SURVIVE ONE KO", 600),
+        Perk("FLURRY KING", "FLURRY RUSH: 4 MORE HITS", 0),
+        Perk("PARRY PARTY", "PARRIES REFILL YOUR SKILL", 0),
+        Perk("KINDLING", "+35% VS BURNING FOES", 0),
+        Perk("BAD MIX", "+15% PER STATUS ON A FOE", 250),
+        Perk("IRON GRIP", "GUARDING COSTS HALF", 180),
+        Perk("LONG FUSE", "STATUSES LAST 60% LONGER", 220),
+        Perk("ROLL MODEL", "PERFECT DODGE WINDOW IS WIDER", 320))
 
     val upgrades = listOf(
         Upgrade("GYM CARD", "+10 MAX HP", 5, 80),
@@ -128,6 +181,7 @@ class Save(
     var aura: Int = 0, var weapon: Int = 1, var skill: Int = 0, var outfit: Int = 0,
     var heat: Int = 0, var maxHeat: Int = 0, var best: Int = 0, var runs: Int = 0, var wins: Int = 0,
     var kos: Int = 0, var bosses: Int = 0, var perfects: Int = 0, var music: Int = 1, var ranged: Int = 2,
+    var shield: Int = Content.firstShield, var parries: Int = 0,
     val owned: MutableSet<String> = mutableSetOf(),
     val levels: IntArray = IntArray(8),
     val claimed: MutableSet<String> = mutableSetOf()
@@ -148,20 +202,27 @@ class Save(
     }
 
     fun encode(): String {
-        val nums = listOf(aura, weapon, skill, outfit, heat, maxHeat, best, runs, wins, kos, bosses, perfects, music, ranged)
-        return listOf("v2", nums.joinToString(","), owned.joinToString(","), levels.joinToString(","),
+        val nums = listOf(aura, weapon, skill, outfit, heat, maxHeat, best, runs, wins, kos, bosses, perfects, music, ranged, shield, parries)
+        return listOf("v3", nums.joinToString(","), owned.joinToString(","), levels.joinToString(","),
             claimed.joinToString(",")).joinToString(";")
     }
 
     companion object {
         fun decode(s: String?): Save {
             val p = s?.split(";") ?: return Save()
-            if (p.size != 5 || p[0] != "v2") return Save()
+            // v2 saves (the last release) have two numbers fewer and must keep working.
+            if (p.size != 5 || (p[0] != "v2" && p[0] != "v3")) return Save()
             val n = p[1].split(",").map { it.toIntOrNull() ?: 0 }
-            if (n.size != 14) return Save()
-            val save = Save(n[0], n[1].coerceIn(0, Content.weapons.lastIndex), n[2].coerceIn(0, Content.skills.lastIndex),
+            if (n.size != if (p[0] == "v2") 14 else 16) return Save()
+            fun pick(i: Int, fallback: Int, ok: (Style) -> Boolean) =
+                if (i in Content.weapons.indices && ok(Content.weapons[i].style)) i else fallback
+            val save = Save(n[0], pick(n[1], 1) { it.melee }, n[2].coerceIn(0, Content.skills.lastIndex),
                 n[3].coerceIn(0, Content.outfits.lastIndex), n[4], n[5], n[6], n[7], n[8], n[9], n[10], n[11], n[12],
-                n[13].coerceIn(0, Content.weapons.lastIndex))
+                pick(n[13], 2) { it.ranged })
+            if (n.size == 16) {
+                save.shield = pick(n[14], Content.firstShield) { it == Style.SHIELD }
+                save.parries = n[15]
+            }
             save.owned.addAll(p[2].split(",").filter { it.isNotEmpty() })
             p[3].split(",").forEachIndexed { i, v -> if (i < save.levels.size) save.levels[i] = v.toIntOrNull() ?: 0 }
             save.claimed.addAll(p[4].split(",").filter { it.isNotEmpty() })
@@ -181,6 +242,8 @@ object Quests {
         Quest("RETURN TO SENDER", "BEAT 1 BOSS", 1, 100) { it.bosses },
         Quest("BOSSY", "BEAT 15 BOSSES", 15, 500) { it.bosses },
         Quest("SLIPPERY", "20 PERFECT DODGES", 20, 200) { it.perfects },
+        Quest("NOT TODAY", "25 PERFECT PARRIES", 25, 250) { it.parries },
+        Quest("UNTOUCHABLE", "200 PERFECT PARRIES", 200, 900) { it.parries },
         Quest("GHOST MODE", "150 PERFECT DODGES", 150, 600) { it.perfects },
         Quest("COMMITTED", "PLAY 20 RUNS", 20, 300) { it.runs },
         Quest("YOU MADE IT", "REACH THE PARTY", 1, 500) { it.wins },

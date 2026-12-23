@@ -34,6 +34,9 @@ object Sfx {
         Snd.UI -> tone(.05f, 800f, 900f, 0f, .15f)
         Snd.HEAL -> tone(.35f, 300f, 900f, 0f, .25f)
         Snd.BOSS -> tone(.9f, 90f, 45f, .25f, .7f)
+        Snd.PARRY -> tone(.3f, 1500f, 1100f, .08f, .55f)
+        Snd.BLOCK -> tone(.09f, 240f, 160f, .3f, .4f)
+        Snd.FLURRY -> tone(.45f, 200f, 1400f, .15f, .35f)
     }
 
     /** A two-bar loop: bass, arpeggio, kick and hat. Each district has its own key and tempo. */

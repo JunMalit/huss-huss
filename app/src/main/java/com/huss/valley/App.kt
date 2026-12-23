@@ -48,6 +48,7 @@ class App(val save: Save) {
             Screen.PERK -> perkMenu()
             Screen.ROUTE -> routeMenu()
             Screen.OVER -> overMenu()
+            Screen.VIBE -> vibeMenu()
         }
     }
 
@@ -68,8 +69,9 @@ class App(val save: Save) {
             Control(Btn.RANGED, w - 68, 144f, 17f, "THROW"),
             Control(Btn.ROLL, w - 128, 190f, 20f, "ROLL"),
             Control(Btn.SKILL, w - 24, 130f, 17f, "SKILL"),
-            Control(Btn.HEAL, w - 112, 150f, 14f, "HEAL"))
-        if (game.nearbyLoot() != null || game.nearbyChest() != null) list.add(Control(Btn.USE, w / 2 + 36, 186f, 19f, "TAKE"))
+            Control(Btn.PARRY, w - 114, 148f, 19f, "PARRY"),
+            Control(Btn.HEAL, w - 162, 194f, 13f, "HEAL"))
+        if (game.nearbyLoot() != null || game.nearbyChest() != null) list.add(Control(Btn.USE, w / 2 + 6, 192f, 19f, "TAKE"))
         return list
     }
 
@@ -177,8 +179,15 @@ class App(val save: Save) {
             gfx.rect(x + 1, 18, 3, 2, 0xC0C0D0)
             gfx.rect(x, 20, 5, 7, if (i < game.flasks) 0x40E080 else 0x302838)
         }
-        gfx.text("${Affix.names[game.meleeAffix]} ${game.melee.name}".trim(), 7, 31, Affix.colors[game.meleeAffix])
-        gfx.text("${Affix.names[game.rangedAffix]} ${game.ranged.name}".trim(), 7, 39, shade(Affix.colors[game.rangedAffix], .8f))
+        slot(6, 30, game.melee, 0f)
+        slot(29, 30, game.ranged, 0f)
+        slot(52, 30, game.shield, 0f)
+        panel(75, 30, 21, 21, 0x181028, game.skill.color)
+        gfx.disc(85.5f, 40.5f, 7f * (1f - (game.skillCd / game.skill.cool).coerceIn(0f, 1f)), game.skill.color)
+        for ((i, v) in Vibe.values().withIndex()) {
+            gfx.disc(10f + i * 22, 58f, 3.5f, v.color)
+            gfx.text("${game.stats[i]}", 16 + i * 22, 56, 0xFFFFFF)
+        }
         gfx.center("${game.biome.name} ${game.depth % 2 + 1}  HEAT ${save.heat}", w / 2, 6, 0xD0C8E8)
         gfx.text("AURA ${game.earned}", w - 100, 6, 0x60F0D8)
         panel(w - 26, 4, 20, 16)
@@ -192,7 +201,9 @@ class App(val save: Save) {
             meter(w / 4, 26, bw, 5, boss.hp / boss.maxHp.toFloat(), 0xE83858)
             gfx.center(boss.boss?.name ?: "BOSS", w / 2, 36, 0xFF90A0)
         }
-        if (game.bannerT > 0f) gfx.center(game.banner, w / 2, 54, 0xFFF0A0, if (gfx.width(game.banner, 2) < w - 20) 2 else 1)
+        if (game.bannerT > 0f) gfx.center(game.banner, w / 2, 62, 0xFFF0A0, if (gfx.width(game.banner, 2) < w - 20) 2 else 1)
+        if (game.flurryT > 0f && (game.time * 30).toInt() % 3 != 0) gfx.center("PRESS HIT: FLURRY RUSH!", w / 2, 82, 0x80F8FF, 2)
+        game.nearbyLoot()?.let { lootCard(it) }
 
         for (t in touches.values) if (t.stick) {
             gfx.disc(t.ax, t.ay, 24f, 0xFFFFFF, .12f)
@@ -205,46 +216,103 @@ class App(val save: Save) {
         for (c in controls()) {
             val pressed = game.input.down(c.b)
             gfx.disc(c.x, c.y, c.r, 0x100818, .42f)
-            gfx.disc(c.x, c.y, c.r - 2, if (c.b == Btn.USE) 0xF0C040 else 0xFFFFFF, if (pressed) .42f else .15f)
+            val tone = if (c.b == Btn.USE) 0xF0C040 else if (c.b == Btn.PARRY) 0xFFE880 else if (c.b == Btn.MELEE && game.flurryT > 0f) 0x40F0FF else 0xFFFFFF
+            gfx.disc(c.x, c.y, c.r - 2, tone, if (pressed || c.b == Btn.MELEE && game.flurryT > 0f) .5f else .15f)
+            gfx.ring(c.x, c.y, c.r, tone, .35f)
+            if (c.b == Btn.MELEE) Art.drawIcon(gfx, game.melee.weapon.art, c.x, c.y - 8)
+            if (c.b == Btn.RANGED) Art.drawIcon(gfx, game.ranged.weapon.art, c.x, c.y - 6)
+            if (c.b == Btn.PARRY) Art.drawIcon(gfx, game.shield.weapon.art, c.x, c.y - 7)
             if (c.b == Btn.SKILL) {
                 gfx.disc(c.x, c.y, (c.r - 4) * (1f - (game.skillCd / game.skill.cool).coerceIn(0f, 1f)), game.skill.color, .45f)
             }
-            gfx.center(c.label, c.x.toInt(), c.y.toInt() - 2, 0xFFFFFF)
+            val low = c.b == Btn.MELEE || c.b == Btn.RANGED || c.b == Btn.PARRY
+            gfx.center(c.label, c.x.toInt(), c.y.toInt() + if (low) 7 else -2, 0xFFFFFF)
+        }
+    }
+
+    private fun slot(x: Int, y: Int, gear: Gear, dim: Float) {
+        panel(x, y, 21, 21, 0x181028, gear.color)
+        Art.drawIcon(gfx, gear.weapon.art, x + 10.5f, y + 10.5f)
+        for (i in 0 until gear.rarity) gfx.rect(x + 2 + i * 5, y + 18, 3, 2, gear.traits[i].color)
+    }
+
+    /** What is on the floor, next to what it would replace. */
+    private fun lootCard(item: Loot) {
+        val w = gfx.w
+        val gear = item.gear
+        val x = w / 2 - 92
+        if (item.type == Drop.SKILL) {
+            val k = Content.skills[item.skill]
+            panel(x, 88, 184, 26, 0x1C1230, k.color)
+            gfx.center("${k.name}: ${k.desc}", w / 2, 93, k.color)
+            gfx.center("REPLACES ${game.skill.name}", w / 2, 104, 0x9080B0)
+        } else if (item.type == Drop.SHARD) {
+            gfx.center("VIBE SHARD: RAISE A BUILD STAT", w / 2, 100, 0xFFFFFF)
+        } else if (gear != null) {
+            val kind = gear.weapon.style
+            val old = if (kind == Style.SHIELD) game.shield else if (kind.ranged) game.ranged else game.melee
+            val h = 46 + gear.rarity * 8
+            panel(x, 86, 184, h, 0x1C1230, gear.color)
+            Art.drawIcon(gfx, gear.weapon.art, x + 14f, 100f)
+            gfx.text("${gear.name} LV${gear.level}", x + 28, 91, gear.color)
+            gfx.text("${gear.weapon.vibe.title}  ${(gear.weapon.dmg * gear.quality).toInt()} DMG", x + 28, 100, gear.weapon.vibe.color)
+            gfx.text(gear.weapon.crit.text + (gear.weapon.inflicts?.let { "  APPLIES ${it.name}" } ?: ""), x + 6, 111, 0xFFD080)
+            gear.traits.forEachIndexed { i, t -> gfx.text("${t.title}: ${t.desc}", x + 6, 120 + i * 8, t.color) }
+            gfx.text("DROPS ${old.name} (${(old.weapon.dmg * old.quality).toInt()} DMG)", x + 6, 86 + h - 8, 0x9080B0)
         }
     }
 
     private fun pauseMenu() {
         val w = gfx.w
-        gfx.rectA(0, 0, w, VH, 0x08040E, .75f)
-        gfx.center("PAUSED", w / 2, 16, 0xFFFFFF, 3)
-        gfx.center("STAGE ${game.depth + 1}/${Content.STAGES}   KOS ${game.kos}   AURA ${game.earned}", w / 2, 40, 0x60F0D8)
-        gfx.center("${game.melee.name}: ${game.melee.crit.text}", w / 2, 54, 0xFFD080)
-        gfx.center("${game.ranged.name}: ${game.ranged.crit.text}", w / 2, 63, 0xFFD080)
-        gfx.center("${game.skill.name}: ${game.skill.desc}", w / 2, 72, game.skill.color)
+        gfx.rectA(0, 0, w, VH, 0x08040E, .82f)
+        gfx.center("PAUSED", w / 2, 8, 0xFFFFFF, 3)
+        gfx.center("STAGE ${game.depth + 1}/${Content.STAGES}   KOS ${game.kos}   AURA ${game.earned}", w / 2, 30, 0x60F0D8)
+        var y = 42
+        for (gear in listOf(game.melee, game.ranged, game.shield)) {
+            gfx.text("${gear.name}: ${gear.weapon.crit.text}", w / 2 - 180, y, gear.color)
+            y += 8
+            if (gear.traits.isNotEmpty()) { gfx.text(gear.traits.joinToString("  ") { it.desc }, w / 2 - 172, y, 0xB0A8D0); y += 8 }
+            y += 2
+        }
+        gfx.text("${game.skill.name}: ${game.skill.desc}", w / 2 - 180, y, game.skill.color)
         game.perks.groupBy { it }.entries.toList().forEachIndexed { i, entry ->
             val count = if (entry.value.size > 1) " X${entry.value.size}" else ""
-            gfx.text(entry.key + count, w / 2 - 180 + (i % 4) * 92, 86 + (i / 4) * 9, 0xC0B0E0)
+            gfx.text(entry.key + count, w / 2 - 180 + (i % 4) * 92, y + 12 + (i / 4) * 8, 0xC0B0E0)
         }
-        button("RESUME", w / 2 - 110, 160, 100, 28, 0x2A7060) { game.screen = Screen.PLAY }
-        button("GIVE UP", w / 2 + 10, 160, 100, 28, 0x702038) { game.end(false) }
+        button("RESUME", w / 2 - 110, 176, 100, 26, 0x2A7060) { game.screen = Screen.PLAY }
+        button("GIVE UP", w / 2 + 10, 176, 100, 26, 0x702038) { game.end(false) }
         button(if (save.music == 1) "MUSIC ON" else "MUSIC OFF", w - 76, 6, 70, 18) { save.music = 1 - save.music }
     }
 
-    private class Row(val name: String, val desc: String, val state: String, val color: Int, val action: () -> Unit)
+    private fun vibeMenu() {
+        backdrop()
+        gfx.center("VIBE CHECK", gfx.w / 2, 24, 0xFFFFFF, 3)
+        gfx.center("WHAT ARE YOU BUILDING?", gfx.w / 2, 44, 0xC0B0E0)
+        val v = Vibe.values()
+        cards(v.map { "${it.title} ${game.stats[it.ordinal]}" }, v.map { it.desc }, 0xFFFFFF) { game.pickVibe(it) }
+        val cw = (gfx.w - 40) / 3
+        for ((i, x) in v.withIndex()) gfx.disc(10f + i * (cw + 10) + cw / 2, 150f, 10f, x.color)
+    }
+
+    private class Row(val name: String, val desc: String, val state: String, val color: Int, val art: WeaponArt? = null, val action: () -> Unit)
 
     private fun shopState(name: String, cost: Int, equipped: Boolean, equipLabel: String) =
         if (!save.has(name, cost)) "$cost AURA" else if (equipped) "EQUIPPED" else equipLabel
 
-    private fun rows(): List<Row> = when (tab) {
-        1 -> Content.weapons.mapIndexed { i, x ->
-            val thrown = x.style == Style.BALL || x.style == Style.SHOT || x.style == Style.BOOMERANG
-            val on = if (thrown) save.ranged == i else save.weapon == i
-            Row(x.name, "${x.dmg} DMG. ${x.crit.text}", shopState(x.name, x.cost, on, "EQUIP"), x.color) {
+    private fun gearRows(shields: Boolean): List<Row> = Content.weapons.withIndex()
+        .filter { it.index > 0 && (it.value.style == Style.SHIELD) == shields }.map { (i, x) ->
+            val thrown = x.style.ranged
+            val on = if (shields) save.shield == i else if (thrown) save.ranged == i else save.weapon == i
+            Row(x.name, "${x.vibe.title} ${x.dmg}. ${x.crit.text}", shopState(x.name, x.cost, on, "EQUIP"), x.color, x.art) {
                 save.buy(x.name, x.cost)
-                if (save.has(x.name, x.cost)) { if (thrown) save.ranged = i else save.weapon = i }
+                if (save.has(x.name, x.cost)) { if (shields) save.shield = i else if (thrown) save.ranged = i else save.weapon = i }
                 Unit
             }
         }
+
+    private fun rows(): List<Row> = when (tab) {
+        1 -> gearRows(false)
+        6 -> gearRows(true)
         2 -> Content.skills.mapIndexed { i, x ->
             Row(x.name, x.desc, shopState(x.name, x.cost, save.skill == i, "EQUIP"), x.color) {
                 save.buy(x.name, x.cost)
@@ -275,7 +343,7 @@ class App(val save: Save) {
     private fun title() {
         val w = gfx.w
         backdrop()
-        val tabs = listOf("HOME", "WEAPONS", "SKILLS", "PERKS", "GYM", "FITS", "QUESTS")
+        val tabs = listOf("HOME", "WEAPONS", "SKILLS", "PERKS", "GYM", "FITS", "SHIELDS", "QUESTS")
         val tw = (w - 8) / tabs.size
         for ((i, name) in tabs.withIndex()) {
             button(name, 4 + i * tw, 4, tw - 2, 18, if (tab == i) 0x7048B0 else 0x2A1C48) { tab = i; page = 0 }
@@ -291,7 +359,7 @@ class App(val save: Save) {
             button("RUN!", mid - 60, 102, 120, 36, 0x2A7060) { game.startRun() }
             button("HEAT ${save.heat} / ${save.maxHeat}", mid - 60, 146, 120, 22) { save.heat = (save.heat + 1) % (save.maxHeat + 1) }
             button(if (save.music == 1) "MUSIC ON" else "MUSIC OFF", mid - 60, 174, 120, 18) { save.music = 1 - save.music }
-            gfx.center("STICK: MOVE.  DOWN+JUMP: DROP OR SLAM.  ROLL LATE = PERFECT DODGE", w / 2, 204, 0x8878A8)
+            gfx.center("PARRY AS A HIT LANDS.  ROLL AS A HIT LANDS, THEN HIT: FLURRY RUSH", w / 2, 204, 0x8878A8)
             return
         }
         val list = rows()
@@ -301,8 +369,8 @@ class App(val save: Save) {
         for ((j, row) in list.drop(page * per).take(per).withIndex()) {
             val y = 42 + j * 22
             panel(4, y, w - 8, 20)
-            gfx.rect(8, y + 4, 4, 12, row.color)
-            gfx.text(row.name, 16, y + 7, 0xFFFFFF)
+            if (row.art != null) Art.drawIcon(gfx, row.art, 11f, y + 10f) else gfx.rect(8, y + 4, 4, 12, row.color)
+            gfx.text(row.name, 22, y + 7, 0xFFFFFF)
             gfx.text(row.desc, 118, y + 7, 0xB0A0D0)
             gfx.text(row.state, w - 10 - gfx.width(row.state), y + 7, 0xFFD870)
             hots.add(Hot(4, y, w - 8, 20, row.action))
