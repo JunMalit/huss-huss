@@ -147,7 +147,8 @@ object Foes {
                     e.vx = dir * e.kind.speed
                     e.vy = ((g.p.y - 30f - e.y) * 1.2f).coerceIn(-50f, 50f) + sin(g.time * 4 + e.x * .1f) * 18f
                 }
-                val close = abs(dx) < e.kind.range && abs(dy) < (if (e.kind.range > 60f) 70f else 28f)
+                val reachY = if (e.kind.range > 60f) 70f else 28f
+                val close = abs(dx) < e.kind.range && abs(dy) < reachY
                 if (e.t <= 0f && close) { e.state = State.WIND; e.t = e.kind.wind * (if (e.elite) .8f else 1f); e.struck = false }
                 if (!sees && abs(dx) > 260f) e.state = State.IDLE
             }
