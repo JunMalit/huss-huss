@@ -1,10 +1,28 @@
 # Huss Valley: design
-Side-scrolling roguelike. Outrun the FOMO wall, beat the boss, pick 1 of 3 relics, repeat for 5 biomes, reach the party.
 
-- Controls: move, JUMP, HIT (hold to repeat), HUSS (dash with brief immunity, costs half stamina).
-- Meta: aura (kept on death) unlocks 5 weapons and 7 relics.
-- Replay: each win unlocks a higher Heat (tougher, faster wall, more aura).
-- Art: string sprites and rectangles at 320x180. No asset files or libraries.
-- Code: Content.kt (data, save), Level.kt (generator), Game.kt (rules, no Android), MainActivity.kt (drawing, touch).
-- Add content: append to the lists in Content.kt; new relic effects go in Game.kt.
-- Ideas for later: sound, unique boss sprites, more room types, stable signing key.
+## Loop
+5 districts x 2 stages; the second stage of each ends in a boss. After each stage: pick 1 of 3 perks, then a route modifier.
+Death banks aura. Winning unlocks the next Heat (0-5).
+
+## Combat
+- 3-hit melee combos with wind-up, active and recovery; rolling cancels them.
+- Every weapon has its own crit condition.
+- Late roll into an attack = PERFECT: slow motion, guaranteed crits, skill recharge.
+- Orange health can be won back by hitting foes.
+- Down+Jump in the air = slam. Heavy weapons and REFLECT bounce shots.
+
+## Freshness
+14 weapons with random affixes, 7 skills, 24 perks, 9 foes plus elites, 5 bosses, 6 route modifiers,
+blueprint drops, quests, permanent gym upgrades, outfits.
+
+## Code (app/src/main/java/com/huss/valley)
+Only MainActivity.kt touches Android.
+- Gfx (pixel canvas, font), Rig (skeletal sprites, poses), Render (world)
+- App (menus, HUD, touch), Sfx (synth)
+- Content (all data, save), Level (chunk generator), Entities, Game (player), Foes (AI, physics)
+
+## Adding things
+- Weapon/skill/perk/outfit: add to the list in Content.kt (skills and perks also need an effect in Game.kt).
+- Level chunk: add 9 strings of 16 characters in Level.kt. Legend: # solid, = platform, ^ spikes, J bounce pad,
+  e foe, f flyer, c chest, b crate, L lamp.
+- Animation: edit joint angles in Poses (Rig.kt).

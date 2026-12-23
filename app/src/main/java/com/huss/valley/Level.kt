@@ -1,34 +1,122 @@
 package com.huss.valley
+
 import kotlin.random.Random
 
 const val TILE = 16
-const val ROWS = 11
+const val ROWS = 16
+const val FLOOR = 12
 
-class Level(val ground: IntArray, val plat: IntArray, val spike: BooleanArray) {
-    val width get() = ground.size
-    val arena get() = width - 22
-    fun col(x: Float) = (x / TILE).toInt().coerceIn(0, width - 1)
+const val AIR = 0
+const val SOLID = 1
+const val PLAT = 2
+const val SPIKE = 3
+const val PAD = 4
+
+class Spawn(val x: Float, val y: Float, val flying: Boolean)
+
+class Level(val width: Int, val tiles: IntArray, val spawns: List<Spawn>, val chests: MutableList<Spawn>,
+            val crates: MutableList<Spawn>, val lamps: List<Spawn>, val arenaStart: Float, val boss: Boolean) {
+    val pixelWidth get() = width * TILE.toFloat()
+    val exitX get() = pixelWidth - 56f
+
+    /** Outside the level counts as wall on the sides and open air above and below. */
+    fun tile(tx: Int, ty: Int): Int {
+        if (tx < 0 || tx >= width) return SOLID
+        if (ty < 0 || ty >= ROWS) return AIR
+        return tiles[ty * width + tx]
+    }
 
     companion object {
-        /** Gaps are at most 3 tiles and height steps at most 1, so every level is beatable. */
-        fun generate(rng: Random, depth: Int): Level {
-            val w = 150 + depth.coerceAtMost(8) * 12
-            val g = IntArray(w) { 9 }; val p = IntArray(w) { -1 }; val s = BooleanArray(w)
-            var x = 12; var h = 9
-            while (x < w - 26) {
-                val len = rng.nextInt(5, 10)
-                val kind = rng.nextInt(6)
-                h = (h + rng.nextInt(-1, 2)).coerceIn(7, 9)
-                for (i in x until x + len) g[i] = h
-                if (kind == 1) for (i in x + 2 until x + len - 1) p[i] = h - 3
-                if (kind == 2 && depth > 0) s[x + len / 2] = true
-                x += len
-                if (kind >= 4) { val gap = rng.nextInt(2, 4); for (i in x until x + gap) g[i] = ROWS; x += gap }
-                for (i in x until x + 2) g[i] = h
-                x += 2
+        // Each chunk is rows 5..13. Row index 7 is street level. Every chunk starts and ends on solid street,
+        // gaps are at most 4 tiles and rises at most 3, so the double jump can always get through.
+        private val chunks = listOf(
+            listOf("................", "................", "................", "................",
+                "......L.........", "................", "....e......e....", "################", "################"),
+            listOf("................", "................", "......f.........", ".....====.......",
+                "..........c.....", ".........====...", "...e.........e..", "################", "################"),
+            listOf("................", "................", "................", "................",
+                "................", ".......e........", "..e...........e.", "#####....#######", "#####....#######"),
+            listOf("................", "................", "................", "......c.e.......",
+                ".....######.....", "...##########...", "..############..", "################", "################"),
+            listOf("................", "........f.......", "................", "................",
+                "...==......==...", "................", ".....e.bb.......", "################", "################"),
+            listOf("................", "................", "................", "................",
+                "................", "................", ".e....^^^^....e.", "################", "################"),
+            listOf("................", ".....c..........", "....====........", "................",
+                ".........====...", "..L.............", "............e.J.", "################", "################"),
+            listOf("................", "................", "................", "................",
+                ".......==.......", "..==........==..", ".....e....e.....", "###....##....###", "###^^^^##^^^^###"),
+            listOf("................", "................", "........e.......", "......#####.....",
+                "................", "..####.....####.", ".......e........", "################", "################"),
+            listOf("................", "................", "....f......f....", "................",
+                "................", "......====......", ".bb...e..e...bb.", "################", "################"),
+            listOf(".......c........", "......===.......", "................", "..===......===..",
+                "................", "......====......", ".e...........e..", "################", "################"),
+            listOf("................", "................", "................", "............e...",
+                "..........####..", ".......e..####..", "....##########..", "################", "################"),
+            listOf("................", "................", "................", "................",
+                "...##......##...", "...##......##...", "...##..ee..##...", "################", "################"),
+            listOf("................", "................", "......e.........", "....======......",
+                "..........f.....", "............====", "................", "####........####", "####........####"),
+            listOf("................", "................", "................", ".......L........",
+                "................", "....c...........", "...###....e...b.", "################", "################"),
+            listOf("................", "................", ".............c..", "...........####.",
+                "................", "......====......", ".J.......^^...e.", "################", "################"))
+
+        private val start = listOf("................", "................", "................", "................",
+            "....L...........", "................", "................", "################", "################")
+        private val finish = listOf("................", "................", "................", "................",
+            ".....L......L...", "................", "................", "################", "################")
+        private val arena = listOf("#..............................#", "#..............................#",
+            "#..............................#", "...............................#", ".......====.........====.......#",
+            "...............................#", "..L..........................L.#",
+            "################################", "################################")
+
+        fun generate(rng: Random, depth: Int, mod: Mod): Level {
+            val boss = depth % 2 == 1
+            val count = 7 + depth / 2 + if (boss) -2 else 0
+            val pool = chunks.shuffled(rng).toMutableList()
+            val parts = mutableListOf(start)
+            for (i in 0 until count) parts.add(pool[i % pool.size])
+            parts.add(if (boss) arena else finish)
+
+            var width = 0
+            for (part in parts) width += part[0].length
+            val tiles = IntArray(width * ROWS)
+            val spawns = mutableListOf<Spawn>()
+            val chests = mutableListOf<Spawn>()
+            val crates = mutableListOf<Spawn>()
+            val lamps = mutableListOf<Spawn>()
+            var ox = 0
+            var arenaStart = width * TILE.toFloat()
+            for ((index, part) in parts.withIndex()) {
+                if (boss && index == parts.lastIndex) arenaStart = ox * TILE.toFloat()
+                val flip = index > 0 && index < parts.lastIndex && rng.nextBoolean()
+                val w = part[0].length
+                for (r in 0 until part.size) for (c in 0 until w) {
+                    val ch = part[r][if (flip) w - 1 - c else c]
+                    val tx = ox + c
+                    val ty = r + 5
+                    val x = tx * TILE.toFloat()
+                    val y = (ty + 1) * TILE.toFloat()
+                    var t = AIR
+                    when (ch) {
+                        '#' -> t = SOLID
+                        '=' -> t = PLAT
+                        '^' -> t = SPIKE
+                        'J' -> t = PAD
+                        'e' -> spawns.add(Spawn(x, y, false))
+                        'f' -> spawns.add(Spawn(x, y - 24, true))
+                        'c' -> if (rng.nextFloat() < (if (mod == Mod.HAPPY) .9f else .45f)) chests.add(Spawn(x, y, false))
+                        'b' -> crates.add(Spawn(x, y, false))
+                        'L' -> lamps.add(Spawn(x + 8, y - 8, false))
+                    }
+                    tiles[ty * width + tx] = t
+                }
+                for (c in 0 until w) for (ty in 14 until ROWS) tiles[ty * width + ox + c] = tiles[13 * width + ox + c]
+                ox += w
             }
-            for (i in x until w) g[i] = h
-            return Level(g, p, s)
+            return Level(width, tiles, spawns, chests, crates, lamps, arenaStart, boss)
         }
     }
 }
