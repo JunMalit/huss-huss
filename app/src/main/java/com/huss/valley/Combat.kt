@@ -5,8 +5,17 @@ import kotlin.math.*
 /** Parry, guard, huss rush, status reactions, weapon traits and dropped gear. */
 
 const val PARRY_WINDOW = .2f
-const val HUSS_OFFER = 1.1f
-const val RUSH_TIME = 2.4f
+const val HUSS_OFFER = .9f
+const val RUSH_TIME = 2f
+/** Damage of one rush hit and of the finisher, as a share of the weapon's damage. */
+const val RUSH_HIT = .35f
+const val RUSH_END = 1.2f
+const val BOOM_SPEED = 330f
+const val BOOM_DRAG = 380f
+const val BOOM_TURN = BOOM_SPEED / BOOM_DRAG
+const val BOOM_AIM_TURN = .65f
+const val PARRY_SLOW = .75f
+const val INTRO_TIME = 5f
 /** Shortest time between two rush hits, so a single frame cannot swallow a whole flurry of taps. */
 const val RUSH_GAP = .06f
 /** Hits needed for the finisher to fire when the clock runs out. */
@@ -60,9 +69,10 @@ fun Game.startHuss() {
     val target = hussTarget ?: return
     hussT = 0f
     rushMax = if (has("HUSS KING")) 14 else 10
-    rushTime = if (has("HUSS KING")) RUSH_TIME + .6f else RUSH_TIME
+    rushTime = if (has("HUSS KING")) RUSH_TIME + .5f else RUSH_TIME
     rushLeft = rushTime
     rushHits = 0
+    rushRolled.clear()
     rushCool = 0f
     // The press that starts the rush is also its first hit.
     rushQueued = 1
@@ -72,16 +82,34 @@ fun Game.startHuss() {
     dashTo(target)
 }
 
+/** True if the hero's whole body is clear of walls at this spot. */
+fun Game.fits(x: Float, y: Float): Boolean {
+    for (ty in ((y + .5f) / TILE).toInt()..((y + p.h - .5f) / TILE).toInt())
+        for (tx in ((x + .5f) / TILE).toInt()..((x + p.w - .5f) / TILE).toInt())
+            if (level.tile(tx, ty) == SOLID) return false
+    return true
+}
+
 private fun Game.dashTo(e: Enemy) {
     ghost(0x40F0D0)
-    val side = if (p.cx <= e.cx) -1 else 1
-    val x = (e.cx + side * (e.w / 2 + 11f) - p.w / 2).coerceIn(0f, level.pixelWidth - p.w)
-    if (level.tile(((x + p.w / 2) / TILE).toInt(), ((e.y + e.h - 6) / TILE).toInt()) != SOLID) {
-        p.x = x
-        p.y = e.y + e.h - p.h
+    val near = if (p.cx <= e.cx) -1 else 1
+    val y = e.y + e.h - p.h
+    // Beside the foe on this side, then the other. With no room, stay put and hit from here.
+    for (side in intArrayOf(near, -near)) {
+        val x = (e.cx + side * (e.w / 2 + 11f) - p.w / 2).coerceIn(0f, level.pixelWidth - p.w)
+        if (fits(x, y)) { p.x = x; p.y = y; break }
     }
-    face = -side
+    face = if (e.cx >= p.cx) 1 else -1
     p.vx = 0f; p.vy = 0f
+}
+
+/**
+ * How often an on-hit effect triggers. A rush lands so many hits that each effect gets just one roll per
+ * half of the rush, at its normal chance.
+ */
+fun Game.proc(key: String, chance: Float = 1f): Boolean {
+    if (rushStrike && !rushRolled.add(key + if (rushHits <= rushMax / 2) 1 else 2)) return false
+    return chance >= 1f || rng.nextFloat() < chance
 }
 
 /**
@@ -114,8 +142,10 @@ fun Game.updateHuss(dt: Float) {
     val s = swing!!
     slashes.add(Slash(p.cx + rng.nextInt(-4, 5), p.y + 11 + rng.nextInt(-5, 6), face, s.from, s.to, melee.reach * .9f + 8f, melee.color, 9f))
     shout(last)
-    val dmg = melee.weapon.dmg * power() * melee.quality * statBoost(melee.weapon.vibe) * if (last) 2.4f else .7f
-    hurtEnemy(target, dmg, last || rng.nextFloat() < .3f, face, last, melee)
+    val dmg = melee.weapon.dmg * power() * melee.quality * statBoost(melee.weapon.vibe) * if (last) RUSH_END else RUSH_HIT
+    rushStrike = true
+    hurtEnemy(target, dmg, last || rng.nextFloat() < .15f, face, last, melee)
+    rushStrike = false
     freezeT = if (last) .12f else .012f
     if (last) {
         if (!target.dead && target.kind != Kind.BOSS) { target.vx = face * 240f; target.vy = -170f }
@@ -187,14 +217,14 @@ fun Game.parry(source: Enemy?, shot: Shot?) {
     counter = 3f
     stamina = 100f
     invuln = max(invuln, .35f)
-    freezeT = max(freezeT, .13f)
-    slow = max(slow, .35f)
-    shake = max(shake, 4f)
+    freezeT = max(freezeT, .18f)
+    parrySlow = PARRY_SLOW
+    shake = max(shake, 7f)
     sound(Snd.PARRY)
-    say("PARRY!", p.cx, p.y - 16, 0xFFF080, 2)
     val x = p.cx + face * 10
     burst(x, p.cy - 3, 0xFFF0A0, 26, 170f, true)
     rings.add(Ring(x, p.cy - 3, 0xFFF0A0, 30f))
+    rings.add(Ring(x, p.cy - 3, 0xFFFFFF, 80f))
     if (has("PARRY PARTY") || shield.has(Trait.REWIND)) skillCd = 0f
     if (shield.has(Trait.BANDAID)) heal(8f)
     val power = shield.weapon.dmg * power() * shield.quality * statBoost(shield.weapon.vibe) * (1f + depth * .12f)
@@ -210,25 +240,34 @@ fun Game.parry(source: Enemy?, shot: Shot?) {
         val mirror = if (shield.weapon.art == WeaponArt.MIRROR) 2.2f else 1f
         shot.friendly = true
         shot.type = ShotType.ORB
-        shot.dmg = (shot.dmg * 2f + power) * mirror
+        shot.dmg = (shot.dmg * 2f + power) * mirror * if (shield.has(Trait.CLAPBACK)) 3f else 1f
         shot.life = 2f
         shot.gear = null
         shot.hit.clear()
     }
 
-    if (shield.has(Trait.FEEDBACK)) for (e in near(p.cx, p.cy, 80f, 50f)) {
-        zaps.add(Zap(p.cx, p.cy, e.cx, e.cy, 0xF0F060))
-        applyStatus(e, Status.SHOCK)
-        hurtEnemy(e, power * .8f, false, face)
+    // Everything close is rocked back for a moment and gets the shield's effects.
+    val caught = near(p.cx, p.cy, 80f, 50f).toMutableList()
+    val attacker = if (shot == null) source?.takeIf { !it.dead } else null
+    if (attacker != null && attacker !in caught) caught.add(attacker)
+    for (e in caught) {
+        if (shield.has(Trait.FEEDBACK)) {
+            zaps.add(Zap(p.cx, p.cy, e.cx, e.cy, 0xF0F060))
+            applyStatus(e, Status.SHOCK)
+            hurtEnemy(e, power * .8f, false, face)
+        }
+        if (shield.has(Trait.ROAST)) applyStatus(e, Status.BURN)
+        if (shield.has(Trait.COLD)) applyStatus(e, Status.FREEZE)
+        shield.weapon.inflicts?.let { applyStatus(e, it) }
+        if (!e.dead && e.kind != Kind.BOSS && e !== attacker && e.state != State.STUN) {
+            e.state = State.STUN; e.t = .9f; e.vx = (if (e.cx >= p.cx) 1 else -1) * 70f
+        }
     }
-    if (shield.has(Trait.ROAST)) for (e in near(p.cx, p.cy, 80f, 50f)) applyStatus(e, Status.BURN)
 
-    val e = source ?: return
-    if (e.dead || shot != null) return
+    val e = attacker ?: return
+    if (e.dead) return
     hurtEnemy(e, power * if (shield.has(Trait.CLAPBACK)) 3f else 1f, false, face, true)
     if (e.dead) return
-    if (shield.has(Trait.COLD)) applyStatus(e, Status.FREEZE)
-    shield.weapon.inflicts?.let { applyStatus(e, it) }
     if (e.kind == Kind.BOSS) {
         e.poise++
         if (e.poise >= 3) {
@@ -348,14 +387,14 @@ fun Game.onHit(e: Enemy, g: Gear, amount: Float, dir: Int, heavy: Boolean) {
         e.hp -= extra
         if (g.has(Trait.SHATTER)) for (o in near(e.cx, e.cy, 55f, 36f)) if (o !== e) hurtEnemy(o, amount * .5f, false, dir)
     }
-    g.weapon.inflicts?.let { if (it != Status.FREEZE || rng.nextFloat() < .25f) applyStatus(e, it) }
-    if (g.has(Trait.SPICY)) applyStatus(e, Status.BURN)
-    if (g.has(Trait.JAGGED)) applyStatus(e, Status.BLEED)
-    if (g.has(Trait.ICY) && rng.nextFloat() < .25f) applyStatus(e, Status.FREEZE)
-    if (g.has(Trait.GREASY)) applyStatus(e, Status.GREASE)
-    if (g.has(Trait.SOGGY)) applyStatus(e, Status.SOAK)
-    val arcs = g.has(Trait.STATIC) || (g.has(Trait.CONDUCTOR) && e.soak > 0f)
-    if (g.has(Trait.CONDUCTOR) && e.soak > 0f) applyStatus(e, Status.SHOCK)
+    g.weapon.inflicts?.let { if (proc("WEAPON", if (it == Status.FREEZE) .25f else 1f)) applyStatus(e, it) }
+    if (g.has(Trait.SPICY) && proc("SPICY")) applyStatus(e, Status.BURN)
+    if (g.has(Trait.JAGGED) && proc("JAGGED")) applyStatus(e, Status.BLEED)
+    if (g.has(Trait.ICY) && proc("ICY", .25f)) applyStatus(e, Status.FREEZE)
+    if (g.has(Trait.GREASY) && proc("GREASY")) applyStatus(e, Status.GREASE)
+    if (g.has(Trait.SOGGY) && proc("SOGGY")) applyStatus(e, Status.SOAK)
+    val arcs = (g.has(Trait.STATIC) || (g.has(Trait.CONDUCTOR) && e.soak > 0f)) && proc("ARC")
+    if (g.has(Trait.CONDUCTOR) && e.soak > 0f && proc("CONDUCT")) applyStatus(e, Status.SHOCK)
     if (arcs) {
         val other = near(e.cx, e.cy, 70f, 40f).firstOrNull { it !== e }
         if (other != null) {

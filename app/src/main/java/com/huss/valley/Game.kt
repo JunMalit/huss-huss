@@ -32,6 +32,16 @@ class Game(val save: Save, var rng: Random = Random.Default) {
     var depth = 0
     var mod = Mod.NONE
     var level = Level.generate(rng, 0, Mod.NONE)
+    var town = Town(Towns.first, 0, emptyList())
+    var tier = 0
+    var areaIndex = 0
+    val seenTowns = HashSet<String>()
+    private var nextTown = Towns.first
+    var perksLeft = 0
+    var townTime = 0f
+    var introT = 0f
+    var wallActive = true
+    var parrySlow = 0f
     var time = 0f
     var stageTime = 0f
     var wallX = -300f
@@ -64,6 +74,7 @@ class Game(val save: Save, var rng: Random = Random.Default) {
     private var dropT = 0f
     private var safeX = 32f
     private var safeY = 168f
+    fun safeSpot() { safeX = p.x; safeY = p.y }
 
     var melee = Gear(1)
     var ranged = Gear(2)
@@ -85,6 +96,9 @@ class Game(val save: Save, var rng: Random = Random.Default) {
     var rushTime = RUSH_TIME
     var rushCool = 0f
     var rushQueued = 0
+    /** Set while a rush hit is being dealt, to ration on-hit effects. */
+    var rushStrike = false
+    val rushRolled = HashSet<String>()
     val rushing get() = rushLeft > 0f
     var counter = 0f
     var hits = 0
@@ -132,7 +146,6 @@ class Game(val save: Save, var rng: Random = Random.Default) {
 
     val perks = mutableListOf<String>()
     var perkChoices = listOf<Perk>()
-    var routeChoices = listOf<Mod>()
     var earned = 0
     var kos = 0
     var won = false
@@ -140,7 +153,8 @@ class Game(val save: Save, var rng: Random = Random.Default) {
     var questNotes = listOf<String>()
     var bossSeen = false
 
-    val biome get() = Content.biomes[(depth / 2) % Content.biomes.size]
+    val biome get() = Content.biomes[biomeIndex]
+    val biomeIndex get() = town.def.biome
     val boss: Enemy? get() = enemies.firstOrNull { it.kind == Kind.BOSS && !it.dead }
     val exitOpen get() = !level.boss || boss == null
     val gravity get() = if (mod == Mod.MOON) 560f else 900f
@@ -158,7 +172,7 @@ class Game(val save: Save, var rng: Random = Random.Default) {
     fun nearbyChest(): Spawn? = level.chests.firstOrNull { abs(it.x + 8 - p.cx) < 18 && abs(it.y - (p.y + p.h)) < 30 }
 
     fun startRun() {
-        depth = 0; mod = Mod.NONE; earned = 0; kos = 0; won = false; revived = false; perks.clear()
+        tier = 0; depth = 0; areaIndex = -1; seenTowns.clear(); earned = 0; kos = 0; won = false; revived = false; perks.clear()
         maxHp = 100f + save.levels[0] * 10f
         hp = maxHp
         maxFlasks = 2 + save.levels[1]
@@ -173,28 +187,26 @@ class Game(val save: Save, var rng: Random = Random.Default) {
             val perk = Content.perks.filter { save.has(it.name, it.cost) }.random(rng)
             addPerk(perk)
         }
-        loadLevel()
-        if (save.runs <= 2) announce("ROLL OR PARRY AS A HIT LANDS")
+        enterTown(Towns.first)
+        if (save.runs <= 2) { announce("ROLL OR PARRY AS A HIT LANDS"); bannerT += INTRO_TIME }
     }
 
-    fun loadLevel() {
-        level = Level.generate(rng, depth, mod)
-        p.x = 32f; p.y = 168f; p.vx = 0f; p.vy = 0f
-        face = 1; safeX = p.x; safeY = p.y
+    /** Clears everything that does not carry over between streets. */
+    fun resetStreet() {
+        p.vx = 0f; p.vy = 0f; p.ground = true
+        face = 1
         enemies.clear(); pending.clear(); shots.clear(); newShots.clear(); parts.clear(); floaters.clear()
         slashes.clear(); zaps.clear(); corpses.clear(); orbs.clear(); traps.clear(); loot.clear(); rings.clear(); ghosts.clear()
-        parryT = 0f; parryCd = 0f; guarding = false; guardBroken = 0f; stamina = 100f; hussT = 0f; rushLeft = 0f; rushQueued = 0
+        parryT = 0f; parryCd = 0f; parrySlow = 0f; guarding = false; guardBroken = 0f; stamina = 100f; hussT = 0f; rushLeft = 0f; rushQueued = 0
         hussTarget = null; counter = 0f; aiming = false
-        wallX = -300f; camX = 0f; camY = 40f; stageTime = 0f; bossSeen = false
+        wallX = -300f; camY = 40f; stageTime = 0f; bossSeen = false; bannerT = 0f; introT = 0f
         swing = null; rollT = 0f; slamming = false; drinkT = 0f; turretT = 0f; skillCd = 0f; invuln = 1f
-        recover = 0f; hype = 0f; freezeT = 0f; slow = 0f
+        recover = 0f; freezeT = 0f; slow = 0f
         input.clear()
-        populate()
         screen = Screen.PLAY
-        announce("${biome.name} ${depth % 2 + 1}/2 - ${mod.title}")
     }
 
-    private fun populate() {
+    internal fun populate() {
         val eliteChance = .06f + depth * .008f + save.heat * .03f + if (mod == Mod.ELITE) .2f else 0f
         for (s in level.spawns) {
             if (s.x < 260f) continue
@@ -205,11 +217,7 @@ class Game(val save: Save, var rng: Random = Random.Default) {
             if (s.flying) kind = Kind.NOTIF
             enemies.add(Foes.make(this, kind, s.x, s.y, rng.nextFloat() < eliteChance))
         }
-        if (level.boss) enemies.add(Foes.makeBoss(this, level.pixelWidth - 120f, FLOOR * TILE.toFloat()))
-        // Every stage has one Vibe Shard and, after the first, one weapon lying about.
-        val spots = level.spawns.filter { !it.flying && it.x > 260f }.shuffled(rng)
-        spots.getOrNull(0)?.let { loot.add(Loot(it.x + 8, it.y, Drop.SHARD)) }
-        spots.getOrNull(1)?.let { loot.add(Loot(it.x + 8, it.y, Drop.GEAR, gear = randomGear(depth / 2, depth * .02f))) }
+        if (level.boss && !town.bossDown) enemies.add(Foes.makeBoss(this, level.pixelWidth - 120f, FLOOR * TILE.toFloat()))
     }
 
     fun step(rawDt: Float) {
@@ -218,6 +226,8 @@ class Game(val save: Save, var rng: Random = Random.Default) {
         realDt = rawDt
         shake = max(0f, shake - rawDt * 14f)
         bannerT -= rawDt
+        introT -= rawDt
+        townTime += rawDt
         if (freezeT > 0f) { freezeT -= rawDt; return }
         var dt = rawDt
         if (slow > 0f) { slow -= rawDt; dt *= .4f }
@@ -226,6 +236,7 @@ class Game(val save: Save, var rng: Random = Random.Default) {
         var hero = dt
         if (hussT > 0f) { hussT -= rawDt; world = rawDt * .14f; hero = rawDt * .75f; if (hussT <= 0f) hussTarget = null }
         if (rushing) { world = rawDt * .03f; hero = rawDt }
+        else if (parrySlow > 0f) { parrySlow -= rawDt; world = rawDt * .18f; hero = rawDt * .55f }
         // Bullet time while a mid-air throw is being aimed.
         else if (aiming) { world = min(world, rawDt * .1f); hero = min(hero, rawDt * .16f) }
         stageTime += world
@@ -239,7 +250,7 @@ class Game(val save: Save, var rng: Random = Random.Default) {
         shots.addAll(newShots); newShots.clear()
         enemies.removeAll { it.dead }
         updateCamera(rawDt)
-        if (screen == Screen.PLAY && exitOpen && p.x >= level.exitX) cleared()
+        if (screen == Screen.PLAY) explore()
     }
 
     private fun updateEffects(dt: Float) {
@@ -321,7 +332,7 @@ class Game(val save: Save, var rng: Random = Random.Default) {
         val wasGuarding = guarding
         guarding = input.down(Btn.PARRY) && p.ground && rollT <= 0f && drinkT <= 0f && !slamming && guardBroken <= 0f
         if (guarding) { if (!wasGuarding) swing = null; stamina = max(0f, stamina - dt * 6f) }
-        if (input.take(Btn.USE)) interact()
+        if (input.take(Btn.USE)) { val before = level; interact(); if (level !== before) return }
         val tappedRanged = input.take(Btn.RANGED)
         val tappedMelee = input.take(Btn.MELEE)
 
@@ -398,6 +409,8 @@ class Game(val save: Save, var rng: Random = Random.Default) {
         if (at == PAD && p.vy >= 0f) { p.vy = -440f; airJumps = 1; slamming = false; sound(Snd.JUMP); burst(p.cx, p.y + p.h, 0x40F0D0, 12, 70f, true) }
         if (p.ground && at == AIR && level.tile(tx, footRow + 1) == SOLID &&
             level.tile(tx - 1, footRow + 1) == SOLID && level.tile(tx + 1, footRow + 1) == SOLID) { safeX = p.x; safeY = p.y }
+        // Never leave the hero wedged inside a wall.
+        if (level.tile((p.cx / TILE).toInt(), (p.cy / TILE).toInt()) == SOLID) { p.x = safeX; p.y = safeY - 2; p.vx = 0f; p.vy = 0f }
         if (p.y > ROWS * TILE + 30) {
             p.x = safeX; p.y = safeY - 2; p.vx = 0f; p.vy = 0f; slamming = false; rollT = 0f
             hurtPlayer(14f, 0, true, true)
@@ -542,13 +555,13 @@ class Game(val save: Save, var rng: Random = Random.Default) {
     /** Launch velocity of a thrown weapon, shared with the aiming preview. */
     fun shotVelocity(style: Style, free: Boolean): Pair<Float, Float> {
         if (free) {
-            val speed = when (style) { Style.BALL, Style.LOB -> 265f; Style.BOOMERANG -> 290f; else -> 390f }
+            val speed = when (style) { Style.BALL, Style.LOB -> 265f; Style.BOOMERANG -> BOOM_SPEED; else -> 390f }
             return aimX * speed to aimY * speed
         }
         return when (style) {
             Style.BALL -> face * 210f to -110f
             Style.LOB -> face * 190f to -150f
-            Style.BOOMERANG -> face * 290f to 0f
+            Style.BOOMERANG -> face * BOOM_SPEED to 0f
             else -> face * 390f to 0f
         }
     }
@@ -566,7 +579,7 @@ class Game(val save: Save, var rng: Random = Random.Default) {
             val dy = vx * sin(turn) + vy * cos(turn)
             val shot = when (w.style) {
                 Style.BALL -> Shot(x, y, dx, dy + lift, ShotType.BALL, true, dmg * mul, w.color).also { it.bounces = 3; it.life = 1.8f }
-                Style.BOOMERANG -> Shot(x, y + 3 + lift * .1f, dx, dy, ShotType.BOOMERANG, true, dmg * mul, w.color).also { it.life = 1.6f; it.aimed = free }
+                Style.BOOMERANG -> Shot(x, y + 3 + lift * .1f, dx, dy, ShotType.BOOMERANG, true, dmg * mul, w.color).also { it.life = 2.6f; it.aimed = free }
                 Style.LOB -> Shot(x, y, dx, dy + lift, ShotType.BOMB, true, dmg * mul, w.color)
                 else -> Shot(x, y + 3, dx, dy + lift * .3f, ShotType.PELLET, true, dmg * mul, w.color).also { it.life = .9f }
             }
@@ -634,7 +647,8 @@ class Game(val save: Save, var rng: Random = Random.Default) {
     private fun interact() {
         val item = nearbyLoot()
         if (item != null) { take(item); return }
-        val chest = nearbyChest() ?: return
+        val chest = nearbyChest()
+        if (chest == null) { nearbyDoor()?.let { useDoor(it) }; return }
         level.chests.remove(chest)
         sound(Snd.PICK)
         burst(chest.x + 8, chest.y - 8, 0xFFD040, 20, 100f, true)
@@ -671,9 +685,9 @@ class Game(val save: Save, var rng: Random = Random.Default) {
             recover -= back
             heal(back)
         }
-        if (has("HOT SAUCE") && rng.nextFloat() < .25f) applyStatus(e, Status.BURN)
-        if (has("PAPER CUTS") && rng.nextFloat() < .25f) applyStatus(e, Status.BLEED)
-        if (has("BRAIN FREEZE") && rng.nextFloat() < .12f) applyStatus(e, Status.FREEZE)
+        if (has("HOT SAUCE") && proc("HOT SAUCE", .25f)) applyStatus(e, Status.BURN)
+        if (has("PAPER CUTS") && proc("PAPER CUTS", .25f)) applyStatus(e, Status.BLEED)
+        if (has("BRAIN FREEZE") && proc("BRAIN FREEZE", .12f)) applyStatus(e, Status.FREEZE)
         if (gear != null && !e.dead) onHit(e, gear, amount, dir, heavyHit)
         if (e.hp <= 0) { kill(e); if (gear != null) onKill(e, gear); return }
         if (blocked) return
@@ -713,6 +727,7 @@ class Game(val save: Save, var rng: Random = Random.Default) {
         }
         if (e.kind == Kind.BOSS) {
             save.bosses++
+            town.bossDown = true
             slow = .9f; shake = 9f
             announce("${e.boss?.name ?: "BOSS"} IS DONE")
             blueprint()
@@ -802,7 +817,7 @@ class Game(val save: Save, var rng: Random = Random.Default) {
                 ShotType.LOB, ShotType.BOMB, ShotType.BALL, ShotType.BOUNCE -> s.vy += 520f * dt
                 ShotType.RAIN -> s.vy += 300f * dt
                 ShotType.BOOMERANG -> if (s.aimed) {
-                    if (s.t < .4f) { val drag = 1f - min(1f, dt * 2.2f); s.vx *= drag; s.vy *= drag }
+                    if (s.t < BOOM_AIM_TURN) { val drag = 1f - min(1f, dt * 1.1f); s.vx *= drag; s.vy *= drag }
                     else {
                         val dx = p.cx - s.x; val dy = p.y + 11 - s.y
                         val d = max(1f, hypot(dx, dy))
@@ -812,15 +827,17 @@ class Game(val save: Save, var rng: Random = Random.Default) {
                         if (d < 10f) s.life = 0f
                     }
                 } else {
-                    s.vx -= (if (s.vx > 0 || s.t < .3f) sign(s.x - s.startX + .01f) else sign(s.x - p.cx)) * 700f * dt
-                    s.vx = s.vx.coerceIn(-330f, 330f)
+                    val pull = if (s.t < BOOM_TURN) BOOM_DRAG else 700f
+                    s.vx -= (if (s.vx > 0 || s.t < .3f) sign(s.x - s.startX + .01f) else sign(s.x - p.cx)) * pull * dt
+                    s.vx = s.vx.coerceIn(-BOOM_SPEED, BOOM_SPEED)
                     s.y += (p.y + 11 - s.y) * min(1f, dt * 3f)
-                    if (s.t > .45f && abs(s.x - p.cx) < 9) s.life = 0f
+                    if (s.t > BOOM_TURN && abs(s.x - p.cx) < 9) s.life = 0f
                 }
                 else -> {}
             }
-            val returning = s.type == ShotType.BOOMERANG && s.t > .42f
-            if (returning && s.t < .42f + dt * 1.5f) s.hit.clear()
+            val turn = if (s.aimed) BOOM_AIM_TURN else BOOM_TURN
+            val returning = s.type == ShotType.BOOMERANG && s.t > turn
+            if (returning && s.t < turn + dt * 1.5f) s.hit.clear()
             s.x += s.vx * dt
             val solidX = level.tile((s.x / TILE).toInt(), (s.y / TILE).toInt()) == SOLID
             if (solidX) {
@@ -951,8 +968,9 @@ class Game(val save: Save, var rng: Random = Random.Default) {
         }
 
         // The FOMO wall: a slow timer that hunts you. It never enters boss arenas or the last screen.
-        val grace = if (mod == Mod.RUSH) 5f else 14f
-        if (stageTime > grace) {
+        val grace = if (mod == Mod.RUSH) 10f else 22f
+        if (!wallActive || town.areas.getOrNull(areaIndex)?.explored == true) wallX = -300f
+        else if (stageTime > grace) {
             var speed = 17f + depth * 1.2f + save.heat * 3.5f
             if (mod == Mod.RUSH) speed *= 1.8f
             wallX = max(wallX + speed * dt, p.x - 520f)
@@ -986,16 +1004,23 @@ class Game(val save: Save, var rng: Random = Random.Default) {
         }
     }
 
-    private fun cleared() {
-        if (stageTime < 55f + depth * 4f) earned += 20 + depth * 3
+    fun leaveTown(to: TownDef) {
+        if (townTime < 150f) earned += 40 + tier * 6
         sound(Snd.PICK)
-        if (depth == Content.STAGES - 1) {
+        if (tier == TOWNS - 1) {
             earned += 250 + save.heat * 150
             end(true)
             return
         }
-        hp = min(maxHp, hp + maxHp * .2f)
+        nextTown = to
+        hp = min(maxHp, hp + maxHp * .25f)
         flasks = min(maxFlasks, flasks + 1)
+        // Two perks a town.
+        perksLeft = 2
+        offerPerks()
+    }
+
+    private fun offerPerks() {
         perkChoices = Content.perks.filter { save.has(it.name, it.cost) && (it.stacks || it.name !in perks) }.shuffled(rng).take(3)
         input.clear()
         screen = Screen.PERK
@@ -1013,15 +1038,10 @@ class Game(val save: Save, var rng: Random = Random.Default) {
     fun pickPerk(i: Int) {
         val k = perkChoices.getOrNull(i) ?: return
         addPerk(k)
-        val others = Mod.values().filter { it != Mod.NONE }.shuffled(rng).take(2)
-        routeChoices = listOf(Mod.NONE) + others
-        screen = Screen.ROUTE
-    }
-
-    fun pickRoute(i: Int) {
-        mod = routeChoices.getOrNull(i) ?: return
-        depth++
-        loadLevel()
+        if (--perksLeft > 0) { offerPerks(); return }
+        tier++
+        areaIndex = -1
+        enterTown(nextTown)
     }
 
     fun end(win: Boolean) {

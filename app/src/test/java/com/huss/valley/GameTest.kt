@@ -86,4 +86,38 @@ class GameTest {
         val shot = g.shots.first()
         assertTrue(shot.vy < 0f)
     }
+
+    @Test fun noGapIsTooTightToWalkUnder() {
+        val rng = kotlin.random.Random(7)
+        repeat(200) {
+            val l = Level.generate(rng, it % 10, Mod.NONE, 6, it % 2 == 1, it % 3)
+            for (x in 0 until l.width) {
+                var room = -100
+                for (y in ROWS - 1 downTo 0) if (l.tile(x, y) == SOLID) {
+                    assertTrue("tight gap at $x,$y", room !in 1..2)
+                    room = 0
+                } else room++
+            }
+        }
+    }
+
+    @Test fun townsHaveDeadEndsAndCanBeWalkedToTheParty() {
+        val g = Game(Save(), kotlin.random.Random(3))
+        g.startRun()
+        repeat(TOWNS) { n ->
+            val areas = g.town.areas
+            assertTrue(areas.any { it.leaf && it.exit == null })
+            // Every street can be reached and left again.
+            for (i in 1 until areas.size) {
+                g.enterArea(i, areas[i].parent)
+                assertTrue(areas[i].doors.any { it.to == areas[i].parent })
+            }
+            val exit = areas.indexOfFirst { it.exit != null }
+            g.enterArea(exit, areas[exit].parent)
+            g.enemies.clear()
+            g.useDoor(areas[exit].doors.first { it.to < 0 })
+            if (n < TOWNS - 1) { g.pickPerk(0); g.pickPerk(0) }
+        }
+        assertTrue(g.won)
+    }
 }

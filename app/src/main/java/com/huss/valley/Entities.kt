@@ -1,6 +1,6 @@
 package com.huss.valley
 
-enum class Screen { TITLE, PLAY, PAUSE, PERK, ROUTE, OVER, VIBE }
+enum class Screen { TITLE, PLAY, PAUSE, PERK, OVER, VIBE }
 enum class Btn { LEFT, RIGHT, DOWN, JUMP, MELEE, RANGED, ROLL, SKILL, HEAL, USE, PARRY, UP }
 enum class Snd { SWING, HIT, CRIT, HURT, JUMP, ROLL, KILL, PICK, BOOM, UI, HEAL, BOSS, PARRY, BLOCK, HUSS, SHOUT1, SHOUT2, SHOUT3 }
 

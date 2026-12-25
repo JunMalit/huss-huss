@@ -15,7 +15,9 @@ const val PAD = 4
 class Spawn(val x: Float, val y: Float, val flying: Boolean)
 
 class Level(val width: Int, val tiles: IntArray, val spawns: List<Spawn>, val chests: MutableList<Spawn>,
-            val crates: MutableList<Spawn>, val lamps: List<Spawn>, val arenaStart: Float, val boss: Boolean) {
+            val crates: MutableList<Spawn>, val lamps: List<Spawn>, val arenaStart: Float, val boss: Boolean,
+            /** Where side streets can branch off, in pixels. */
+            val crossroads: List<Float> = emptyList()) {
     val pixelWidth get() = width * TILE.toFloat()
     val exitX get() = pixelWidth - 56f
 
@@ -72,13 +74,36 @@ class Level(val width: Int, val tiles: IntArray, val spawns: List<Spawn>, val ch
             "...............................#", "..L..........................L.#",
             "################################", "################################")
 
-        fun generate(rng: Random, depth: Int, mod: Mod): Level {
-            val boss = depth % 2 == 1
-            val count = 7 + depth / 2 + if (boss) -2 else 0
+        /**
+         * Floating blocks with less than three tiles of room under them become one-way platforms, so nothing
+         * ever has a gap it cannot walk through.
+         */
+        private fun openGaps(tiles: IntArray, width: Int) {
+            for (x in 0 until width) {
+                var room = 0
+                var floor = false
+                for (y in ROWS - 1 downTo 0) {
+                    val i = y * width + x
+                    if (tiles[i] == SOLID) {
+                        if (floor && room in 1..2) { tiles[i] = PLAT; room++ }
+                        else { floor = true; room = 0 }
+                    } else room++
+                }
+            }
+        }
+
+        fun generate(rng: Random, depth: Int, mod: Mod, count: Int = 4, boss: Boolean = false, mids: Int = 0): Level {
             val pool = chunks.shuffled(rng).toMutableList()
             val parts = mutableListOf(start)
             for (i in 0 until count) parts.add(pool[i % pool.size])
+            val crossAt = mutableListOf<Int>()
+            for (i in 0 until mids) {
+                val at = 1 + (count * (i + 1)) / (mids + 1) + i
+                parts.add(at.coerceAtMost(parts.size), start)
+                crossAt.add(at.coerceAtMost(parts.size - 1))
+            }
             parts.add(if (boss) arena else finish)
+            val crossroads = mutableListOf<Float>()
 
             var width = 0
             for (part in parts) width += part[0].length
@@ -93,6 +118,7 @@ class Level(val width: Int, val tiles: IntArray, val spawns: List<Spawn>, val ch
                 if (boss && index == parts.lastIndex) arenaStart = ox * TILE.toFloat()
                 val flip = index > 0 && index < parts.lastIndex && rng.nextBoolean()
                 val w = part[0].length
+                if (index in crossAt) crossroads.add(ox * TILE + 128f)
                 for (r in 0 until part.size) for (c in 0 until w) {
                     val ch = part[r][if (flip) w - 1 - c else c]
                     val tx = ox + c
@@ -116,7 +142,8 @@ class Level(val width: Int, val tiles: IntArray, val spawns: List<Spawn>, val ch
                 for (c in 0 until w) for (ty in 14 until ROWS) tiles[ty * width + ox + c] = tiles[13 * width + ox + c]
                 ox += w
             }
-            return Level(width, tiles, spawns, chests, crates, lamps, arenaStart, boss)
+            openGaps(tiles, width)
+            return Level(width, tiles, spawns, chests, crates, lamps, arenaStart, boss, crossroads)
         }
     }
 }

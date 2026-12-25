@@ -1,4 +1,11 @@
-# Audit, v3
+# Audit, v5
+
+## New in v5
+- Town maps with crossroads, dead ends, minimap, one or two exits. Route menu replaced by the gates.
+- No more gaps too low to walk under; huss rush no longer drops the hero into a wall.
+- Huss rush: shorter window, less damage, rationed effects. Stronger parry. Longer boomerang throws.
+
+Unit tests pass on the JVM. The Android build and feel on a phone are untested.
 
 ## New in v3
 - Art redrawn as chunky pixel art: new hero, foes, bosses, tiles, district backdrops, HUD and menus.

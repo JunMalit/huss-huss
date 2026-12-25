@@ -47,7 +47,6 @@ class App(val save: Save) {
             Screen.PLAY -> { render.world(gfx, game); hud() }
             Screen.PAUSE -> { render.world(gfx, game); pauseMenu() }
             Screen.PERK -> perkMenu()
-            Screen.ROUTE -> routeMenu()
             Screen.OVER -> overMenu()
             Screen.VIBE -> vibeMenu()
         }
@@ -73,6 +72,7 @@ class App(val save: Save) {
             Control(Btn.PARRY, w - 114, 148f, 19f, "PARRY"),
             Control(Btn.HEAL, w - 162, 194f, 13f, "HEAL"))
         if (game.nearbyLoot() != null || game.nearbyChest() != null) list.add(Control(Btn.USE, w / 2 + 6, 192f, 19f, "TAKE"))
+        else if (game.nearbyDoor() != null) list.add(Control(Btn.USE, w / 2 + 6, 192f, 19f, "GO"))
         return list
     }
 
@@ -159,7 +159,7 @@ class App(val save: Save) {
 
     /** A night sky with slow embers, behind the menus between stages. */
     private fun backdrop() {
-        skyline.draw(gfx, (game.depth / 2) % Content.biomes.size, time, (time * 8).toInt(), 0)
+        skyline.draw(gfx, game.biomeIndex, time, (time * 8).toInt(), 0)
         gfx.rectA(0, 0, gfx.w, VH, 0x0C0622, .68f)
         for (i in 0 until 30) {
             val h = hash(i)
@@ -221,7 +221,10 @@ class App(val save: Save) {
             meter(w / 4, 43, bw, 4, boss.hp / boss.maxHp.toFloat(), 0xF03858)
             for (i in 1..2) gfx.rect(w / 4 + bw * i / 3, 42, 1, 6, INK)
         }
-        if (game.bannerT > 0f) gfx.title(game.banner, w / 2, 78, 0xFFF0A0, if (gfx.titleWidth(game.banner, 2) < w - 20) 2 else 1)
+        minimap(w)
+        if (game.parrySlow > 0f) parryFlash(w)
+        if (game.introT > 0f) townCard(w)
+        else if (game.bannerT > 0f) gfx.title(game.banner, w / 2, 78, 0xFFF0A0, if (gfx.titleWidth(game.banner, 2) < w - 20) 2 else 1)
         if (game.hussT > 0f && (game.time * 30).toInt() % 3 != 0) gfx.title("HIT: HUSS RUSH!", w / 2, 80, 0x80F8FF, 2)
         if (game.rushing) rushMeter(w)
         if (game.aiming) gfx.center("AIM WITH THE STICK.  LET GO TO THROW", w / 2, 72, 0xC0F0FF)
@@ -282,24 +285,83 @@ class App(val save: Save) {
         gfx.title("${game.rushHits}/${game.rushMax}", x, 199, 0x80F8FF, 1)
     }
 
-    /** The night so far: every stage from home to the party, with the FOMO creeping up behind. */
+    /** The night so far: every town from home to the party. */
     private fun track(w: Int) {
         val width = min(170, w - 270)
         val x = w / 2 - width / 2
-        val step = width / Content.STAGES.toFloat()
-        val here = ((game.p.x / game.level.exitX).coerceIn(0f, 1f) + game.depth) * step
-        val wall = ((game.wallX / game.level.exitX).coerceIn(0f, 1f) + game.depth) * step
+        val step = width / TOWNS.toFloat()
+        val seen = game.town.areas.count { it.visited } / max(1, game.town.areas.size).toFloat()
+        val here = (game.tier + seen * .9f) * step
         gfx.rect(x - 1, 8, width + 2, 5, INK)
         gfx.rect(x, 9, here.toInt(), 3, 0xFFD060)
-        gfx.rect(x, 9, wall.toInt(), 3, 0x9030D0)
-        for (i in 1 until Content.STAGES) gfx.rect(x + (i * step).toInt(), 9, 1, 3, if (i % 2 == 0) 0xF4ECFF else 0x6A50A0)
+        for (i in 1 until TOWNS) gfx.rect(x + (i * step).toInt(), 9, 1, 3, 0xF4ECFF)
         val hx = x + here.toInt()
         gfx.rect(hx - 3, 6, 7, 9, INK); gfx.rect(hx - 2, 7, 5, 7, 0x54F0D8); gfx.rect(hx - 1, 9, 3, 2, 0x1C0C34)
         val px = x + width + 7f
         gfx.poly(INK, px - 6, 9f, px, 3f, px + 7, 9f, px + 5, 9f, px + 5, 16f, px - 4, 16f, px - 4, 9f)
         gfx.poly(0xFF6AD0, px - 3, 9f, px, 6f, px + 4, 9f, px + 4, 15f, px - 3, 15f)
         gfx.rect(px.toInt() - 1, 11, 3, 4, 0xFFF0A0)
-        gfx.center("${game.biome.name} ${game.depth % 2 + 1}  HEAT ${save.heat}", w / 2, 18, 0xE0D0F8)
+        gfx.center("${game.town.def.name}  HEAT ${save.heat}", w / 2, 18, 0xE0D0F8)
+    }
+
+    /** The streets found so far. Mint: you. Red cross: dead end. Gold: a way out. */
+    private fun minimap(w: Int) {
+        val areas = game.town.areas
+        if (areas.isEmpty()) return
+        val known = areas.indices.filter { game.town.known(it) }
+        val step = 12
+        val minX = known.minOf { areas[it].cellX }
+        val maxX = known.maxOf { areas[it].cellX }
+        val minY = known.minOf { areas[it].cellY }
+        val maxY = known.maxOf { areas[it].cellY }
+        val bw = (maxX - minX) * step + 15
+        val bh = (maxY - minY) * step + 15
+        val left = w - bw - 5
+        val top = 25
+        gfx.rectA(left, top, bw, bh, 0x0C0622, .6f)
+        fun px(i: Int) = left + 7 + (areas[i].cellX - minX) * step
+        fun py(i: Int) = top + 7 + (areas[i].cellY - minY) * step
+        for (i in known) {
+            val p = areas[i].parent
+            if (p < 0) continue
+            gfx.rect(min(px(i), px(p)), min(py(i), py(p)), abs(px(i) - px(p)) + 1, abs(py(i) - py(p)) + 1, 0x8070B0)
+        }
+        for (i in known) {
+            val a = areas[i]
+            val x = px(i); val y = py(i)
+            val here = i == game.areaIndex
+            val color = if (here) 0x54F0D8 else if (!a.visited) 0x403060 else if (a.exit != null) 0xFFC830 else 0xC0B0E8
+            gfx.rect(x - 4, y - 4, 9, 9, if (here && (time * 4).toInt() % 2 == 0) 0xFFFFFF else INK)
+            gfx.rect(x - 3, y - 3, 7, 7, color)
+            if (!a.visited) gfx.center("?", x, y - 2, 0xD0C0F0)
+            else if (a.exit != null && !here) gfx.center("E", x, y - 2, INK)
+            else if (game.town.dead(i)) for (k in -2..2) { gfx.rect(x + k, y + k, 1, 1, 0xE02C50); gfx.rect(x + k, y - k, 1, 1, 0xE02C50) }
+        }
+    }
+
+    /** "In this town..." on arrival. */
+    private fun townCard(w: Int) {
+        val lines = mutableListOf<String>()
+        var line = ""
+        for (word in "IN THIS TOWN, ${game.town.def.line}".split(" ")) {
+            if (line.isNotEmpty() && gfx.width("$line $word") > 210) { lines.add(line); line = word }
+            else line = if (line.isEmpty()) word else "$line $word"
+        }
+        lines.add(line)
+        val h = 24 + lines.size * 9
+        panel(w / 2 - 115, 44, 230, h, 0x231444, 0xFFD060)
+        gfx.title(game.town.def.name, w / 2, 49, 0xFFF0A0, 1)
+        lines.forEachIndexed { i, s -> gfx.center(s, w / 2, 63 + i * 9, 0xF4ECFF) }
+    }
+
+    /** A white snap, then black bars while the world crawls. */
+    private fun parryFlash(w: Int) {
+        val t = game.parrySlow / PARRY_SLOW
+        if (t > .82f) gfx.rectA(0, 0, w, VH, 0xFFFFFF, (t - .82f) * 3f)
+        val bar = (14 * min(1f, t * 2.5f)).toInt()
+        gfx.rectA(0, 0, w, bar, 0x000000, .75f)
+        gfx.rectA(0, VH - bar, w, bar, 0x000000, .75f)
+        gfx.title("PARRY!", w / 2, 90, 0xFFF080, 3)
     }
 
     private fun meter(x: Int, y: Int, w: Int, h: Int, frac: Float, color: Int) {
@@ -343,7 +405,7 @@ class App(val save: Save) {
         val w = gfx.w
         gfx.rectA(0, 0, w, VH, 0x0A0418, .8f)
         gfx.title("PAUSED", w / 2, 6, 0xFFF4D8, 3)
-        gfx.center("STAGE ${game.depth + 1}/${Content.STAGES}   KOS ${game.kos}   AURA ${game.earned}", w / 2, 32, 0x60F0D8)
+        gfx.center("TOWN ${game.tier + 1}/$TOWNS   KOS ${game.kos}   AURA ${game.earned}", w / 2, 32, 0x60F0D8)
         panel(w / 2 - 196, 40, 392, 130)
         var y = 48
         for (gear in listOf(game.melee, game.ranged, game.shield)) {
@@ -564,22 +626,13 @@ class App(val save: Save) {
         backdrop()
         gfx.title("PICK A PERK", gfx.w / 2, 22, 0x60F0D8, 3)
         val colors = intArrayOf(0x54F0D8, 0xFF5CA8, 0xFFD060)
+        gfx.center("LEAVING ${game.town.def.name}.  ${game.perksLeft} TO PICK", gfx.w / 2, 46, 0xD0C0F0)
         cards(game.perkChoices.map { it.name }, game.perkChoices.map { it.desc }, game.perkChoices.indices.map { colors[it % 3] }, 1) { game.pickPerk(it) }
-    }
-
-    private fun routeMenu() {
-        backdrop()
-        gfx.title("WHICH WAY?", gfx.w / 2, 14, 0xFFD060, 3)
-        gfx.center("STAGE ${game.depth + 2} OF ${Content.STAGES}", gfx.w / 2, 42, 0xD0C0F0)
-        val colors = game.routeChoices.map {
-            when (it) { Mod.NONE -> 0x70D890; Mod.RUSH -> 0xB050F0; Mod.ELITE -> 0xFFC830; Mod.BLACKOUT -> 0x6070B0; Mod.MOON -> 0x90C8FF; Mod.HAPPY -> 0xFF9040; Mod.GLASS -> 0xF04858 }
-        }
-        cards(game.routeChoices.map { it.title }, game.routeChoices.map { it.desc }, colors, 2) { game.pickRoute(it) }
     }
 
     private fun overMenu() {
         val w = gfx.w
-        skyline.draw(gfx, if (game.won) 4 else (game.depth / 2) % Content.biomes.size, time, (time * 10).toInt(), 0)
+        skyline.draw(gfx, if (game.won) 4 else game.biomeIndex, time, (time * 10).toInt(), 0)
         if (game.won) {
             gfx.rect(0, 196, w, 20, 0x1C0830); gfx.rect(0, 196, w, 1, 0x40F0D0)
             render.portrait(gfx, Content.outfits[save.outfit], time * 3, 44, 196, Content.weapons[save.weapon].art, 2)
@@ -596,7 +649,7 @@ class App(val save: Save) {
         }
         val head = if (game.won) "YOU MADE IT" else "THE FOMO GOT YOU"
         gfx.title(head, w / 2, 24, if (game.won) 0x60F0D8 else 0xFF5C98, 3)
-        gfx.center("STAGE ${game.depth + 1}/${Content.STAGES}   KOS ${game.kos}   +${game.earned} AURA", w / 2, 60, 0xFFFFFF)
+        gfx.center("TOWN ${game.tier + 1}/$TOWNS   KOS ${game.kos}   +${game.earned} AURA", w / 2, 60, 0xFFFFFF)
         if (game.won) gfx.center("TO THE PARTY.  HEAT ${save.maxHeat} UNLOCKED", w / 2, 74, 0xFFD060)
         game.questNotes.take(6).forEachIndexed { i, s -> gfx.center("QUEST: $s", w / 2, 92 + i * 10, 0xFFD060) }
         button("BACK HOME", w / 2 - 130, 166, 120, 28) { game.screen = Screen.TITLE; tab = 0 }

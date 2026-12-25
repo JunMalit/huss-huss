@@ -21,7 +21,7 @@ class Render {
         val fcy = ((game.camY + sy) * SS).toInt() / SS.toFloat()
         val cx = fcx.toInt()
         val cy = fcy.toInt()
-        backdrop.draw(g, (game.depth / 2) % Content.biomes.size, game.time, cx, cy)
+        backdrop.draw(g, game.biomeIndex, game.time, cx, cy)
         tiles(g, game, fcx, fcy)
         props(g, game, cx, cy)
         ghosts(g, game, fcx, fcy)
@@ -85,7 +85,7 @@ class Render {
 
     /** Dark shapes sliding past in front of everything, for depth. */
     private fun foreground(g: Gfx, game: Game, cx: Int, cy: Int) {
-        val index = (game.depth / 2) % Content.biomes.size
+        val index = game.biomeIndex
         val dark = 0x190A2E
         val edge = mix(Districts.of(index).midRim, dark, .55f)
         val shift = (cx * 1.3f).toInt()
@@ -118,7 +118,7 @@ class Render {
     private fun tiles(g: Gfx, game: Game, cx: Float, cy: Float) {
         val l = game.level
         val b = game.biome
-        val index = (game.depth / 2) % Content.biomes.size
+        val index = game.biomeIndex
         if (tileBiome != index) { tileBiome = index; tileArt = Tiles(index) }
         val art = tileArt!!
         val n = TILE * SS
@@ -228,17 +228,7 @@ class Render {
                 g.disc(x + 3f + k * 5, y - 14 - life * 14, .7f, 0xFFF0A0, 1f - life) }
         }
         for (item in game.loot) loot(g, game, item, cx, cy)
-        if (!l.boss || game.exitOpen) {
-            val x = (l.exitX - cx).toInt()
-            val y = FLOOR * TILE - cy
-            g.disc(x + 10f, y - 34f, 14f, 0x100818); g.rect(x - 4, y - 34, 28, 34, 0x100818)
-            g.disc(x + 10f, y - 34f, 11f, 0x5030A0); g.rect(x - 1, y - 34, 22, 34, 0x5030A0)
-            for (k in 0 until 14) { val life = (game.time * .5f + k / 14f) % 1f
-                g.disc(x + 10f + sin(k * 2.4f + game.time) * 9 * (1 - life * .5f), y - 2f - life * 40, 1.2f, 0x80F0FF, 1f - life) }
-            g.disc(x + 10f, y - 24f, 5f + sin(game.time * 3), 0xC0F8FF, .7f)
-            g.glow(x + 10f, y - 20f, 42f, 0x60C0FF, .4f)
-            g.center("EXIT", x + 10, y - 48, 0x80F0FF)
-        }
+        doors(g, game, cx, cy)
         for (t in game.traps) {
             val x = (t.x - cx).toInt()
             val y = (t.y - cy).toInt()
@@ -590,6 +580,28 @@ class Render {
                 x += 2
             }
             y += 2
+        }
+    }
+
+    /** Crossroad signposts, town gates and dead-end signs. */
+    private fun doors(g: Gfx, game: Game, cx: Int, cy: Int) {
+        val area = game.town.areas.getOrNull(game.areaIndex) ?: return
+        val floor = FLOOR * TILE - cy
+        if (area.leaf && area.exit == null) Props.draw(g, Props.deadEnd, (game.level.exitX - cx).toInt() - 8, floor - 24)
+        for (d in area.doors) {
+            val x = (d.x - cx).toInt()
+            if (x < -120 || x > g.w + 120) continue
+            val near = game.nearbyDoor() === d
+            if (d.to < 0) {
+                Props.draw(g, Props.gate, x - 12, floor - 40)
+                g.glow(x + 4f, floor - 16f, 40f, if (game.exitOpen) 0x60C0FF else 0xF04858, .35f)
+            } else {
+                Props.draw(g, Props.signpost, x - 8, floor - 32)
+                if (game.town.dead(d.to)) Props.draw(g, Props.deadEnd, x + 14, floor - 24)
+            }
+            val label = game.doorLabel(d)
+            val color = if (label == "DEAD END" || label == "LOCKED") 0xFF6070 else if (near) 0xFFF0A0 else 0xC0E8FF
+            g.center(label, x + 4, floor - if (d.to < 0) 49 else 41, color)
         }
     }
 
