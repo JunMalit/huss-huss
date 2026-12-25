@@ -1,8 +1,8 @@
 package com.huss.valley
 
 enum class Screen { TITLE, PLAY, PAUSE, PERK, ROUTE, OVER, VIBE }
-enum class Btn { LEFT, RIGHT, DOWN, JUMP, MELEE, RANGED, ROLL, SKILL, HEAL, USE, PARRY }
-enum class Snd { SWING, HIT, CRIT, HURT, JUMP, ROLL, KILL, PICK, BOOM, UI, HEAL, BOSS, PARRY, BLOCK, FLURRY }
+enum class Btn { LEFT, RIGHT, DOWN, JUMP, MELEE, RANGED, ROLL, SKILL, HEAL, USE, PARRY, UP }
+enum class Snd { SWING, HIT, CRIT, HURT, JUMP, ROLL, KILL, PICK, BOOM, UI, HEAL, BOSS, PARRY, BLOCK, HUSS, SHOUT1, SHOUT2, SHOUT3 }
 
 /** Held state plus "was tapped since the last game step", so quick taps are never lost. */
 class Input {
@@ -12,13 +12,16 @@ class Input {
         if (down && !held[b.ordinal]) tapped[b.ordinal] = true
         held[b.ordinal] = down
     }
+    /** Where the movement stick points, as a unit vector; both zero when it is resting. */
+    var aimX = 0f
+    var aimY = 0f
     fun down(b: Btn) = held[b.ordinal]
     fun take(b: Btn): Boolean {
         val t = tapped[b.ordinal]
         tapped[b.ordinal] = false
         return t
     }
-    fun clear() { held.fill(false); tapped.fill(false) }
+    fun clear() { held.fill(false); tapped.fill(false); aimX = 0f; aimY = 0f }
 }
 
 open class Actor(var x: Float, var y: Float, var w: Float, var h: Float) {
@@ -87,6 +90,8 @@ class Shot(var x: Float, var y: Float, var vx: Float, var vy: Float, var type: S
     var crit: Crit? = null
     var gear: Gear? = null
     var startX = x
+    /** Thrown along the stick rather than straight ahead. */
+    var aimed = false
     val hit = mutableListOf<Enemy>()
 }
 
@@ -173,5 +178,5 @@ class Loot(var x: Float, var y: Float, val type: Drop, val gear: Gear? = null, v
     var vy = 0f
 }
 
-/** A fading copy of the hero, left behind by dodges and flurry rushes. */
+/** A fading copy of the hero, left behind by dodges and huss rushes. */
 class Ghost(val x: Float, val y: Float, val face: Int, val pose: Pose, val color: Int) { var t = .28f }

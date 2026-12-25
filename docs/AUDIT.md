@@ -1,8 +1,8 @@
 # Audit, v3
 
 ## New in v3
-- Art redrawn at twice the resolution in each direction, with lit sprites, rim light and new scenery.
-- Flurry rush, parry, guard, air aim.
+- Art redrawn as chunky pixel art: new hero, foes, bosses, tiles, district backdrops, HUD and menus.
+- Huss rush, parry, guard, air aim.
 - New weapons and shields, rolled traits, status reactions, Vibe Shards, droppable gear.
 - v2 saves load unchanged.
 

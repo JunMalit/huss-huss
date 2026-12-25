@@ -48,7 +48,7 @@ class Biome(val name: String, val skyTop: Int, val skyLow: Int, val far: Int, va
             val ground: Int, val edge: Int, val detail: Int, val light: Int)
 
 enum class Pattern { LEAP, CHARGE, VOLLEY, RING, RAIN, SUMMON, BOUNCE, WAVE }
-class BossDef(val name: String, val look: Look, val weapon: WeaponArt, val hp: Int, val shot: Int,
+class BossDef(val name: String, val hp: Int, val shot: Int,
               val patterns: List<Pattern>)
 
 object Content {
@@ -134,7 +134,7 @@ object Content {
         Perk("SPARE FLASK", "+2 FLASKS NOW", 200),
         Perk("MAIN CHARACTER", "+30% DAMAGE AT FULL HP", 340),
         Perk("SECOND WIND", "SURVIVE ONE KO", 600),
-        Perk("FLURRY KING", "FLURRY RUSH: 4 MORE HITS", 0),
+        Perk("HUSS KING", "HUSS RUSH: LONGER, 4 MORE HITS", 0),
         Perk("PARRY PARTY", "PARRIES REFILL YOUR SKILL", 0),
         Perk("KINDLING", "+35% VS BURNING FOES", 0),
         Perk("BAD MIX", "+15% PER STATUS ON A FOE", 250),
@@ -165,16 +165,11 @@ object Content {
         Biome("THE PARTY", 0x10041C, 0x701878, 0x3C1458, 0x240C3C, 0x241A38, 0x40E8D0, 0x3C2C58, 0xFF60E0))
 
     val bosses = listOf(
-        BossDef("THE MAILMAN", Look(0x3858A8, 0x283050, 0xD8A078, Hat.MAILCAP, 0x3050A0, 0xFFF080, 1.25f),
-            WeaponArt.NONE, 420, 0xE0C090, listOf(Pattern.LEAP, Pattern.VOLLEY, Pattern.CHARGE)),
-        BossDef("BIG UNWRAPPED", Look(0xE0D0A0, 0x604030, 0xD08858, Hat.CROWN, 0xF0C030, 0xFF3030, 1.6f),
-            WeaponArt.PAN, 650, 0xC88840, listOf(Pattern.LEAP, Pattern.RAIN, Pattern.SUMMON)),
-        BossDef("BALL HOG", Look(0xE87028, 0xF0F0F0, 0x8A5A40, Hat.CAP, 0x202040, 0x80FFFF, 1.2f),
-            WeaponArt.BALL, 850, 0xFF9040, listOf(Pattern.BOUNCE, Pattern.LEAP, Pattern.VOLLEY)),
-        BossDef("REP COUNTER", Look(0xC03050, 0x202028, 0xC89070, Hat.BALD, 0x403030, 0xFFFFFF, 1.75f),
-            WeaponArt.PLATE, 1100, 0xC0C0D0, listOf(Pattern.CHARGE, Pattern.WAVE, Pattern.RAIN)),
-        BossDef("DJ EVERYONE", Look(0x7030C0, 0x202040, 0xE0B090, Hat.HEADPHONES, 0x40F0D0, 0xFF40E0, 1.3f),
-            WeaponArt.PHONE, 1500, 0xFF60E0, listOf(Pattern.RING, Pattern.RAIN, Pattern.WAVE, Pattern.SUMMON, Pattern.CHARGE)))
+        BossDef("THE MAILMAN", 420, 0xE0C090, listOf(Pattern.LEAP, Pattern.VOLLEY, Pattern.CHARGE)),
+        BossDef("BIG UNWRAPPED", 650, 0xC88840, listOf(Pattern.LEAP, Pattern.RAIN, Pattern.SUMMON)),
+        BossDef("BALL HOG", 850, 0xFF9040, listOf(Pattern.BOUNCE, Pattern.LEAP, Pattern.VOLLEY)),
+        BossDef("REP COUNTER", 1100, 0xC0C0D0, listOf(Pattern.CHARGE, Pattern.WAVE, Pattern.RAIN)),
+        BossDef("DJ EVERYONE", 1500, 0xFF60E0, listOf(Pattern.RING, Pattern.RAIN, Pattern.WAVE, Pattern.SUMMON, Pattern.CHARGE)))
 }
 
 class Save(

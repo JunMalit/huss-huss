@@ -2,12 +2,18 @@ package com.huss.valley
 
 import kotlin.math.*
 
-/** Parry, guard, flurry rush, status reactions, weapon traits and dropped gear. */
+/** Parry, guard, huss rush, status reactions, weapon traits and dropped gear. */
 
 const val PARRY_WINDOW = .2f
-const val FLURRY_OFFER = 1.1f
+const val HUSS_OFFER = 1.1f
+const val RUSH_TIME = 2.4f
+/** Shortest time between two rush hits, so a single frame cannot swallow a whole flurry of taps. */
+const val RUSH_GAP = .06f
+/** Hits needed for the finisher to fire when the clock runs out. */
+const val RUSH_FINISH = 4
+private val SHOUTS = arrayOf(Snd.SHOUT1, Snd.SHOUT2, Snd.SHOUT3)
 
-// ---- perfect dodge and flurry rush ----
+// ---- perfect dodge and huss rush ----
 
 /** The foe or shot that is about to hit, if a dodge started now would be "perfect". */
 fun Game.threat(): Pair<Boolean, Enemy?> {
@@ -41,23 +47,28 @@ fun Game.perfectDodge(source: Enemy?) {
     skillCd -= 1.5f
     stamina = 100f
     say("PERFECT!", p.cx, p.y - 14, 0x40F0D0)
-    sound(Snd.FLURRY)
+    sound(Snd.HUSS)
     val target = source?.takeIf { !it.dead }
         ?: enemies.filter { !it.dead && abs(it.cx - p.cx) < 130 && abs(it.cy - p.cy) < 60 }.minByOrNull { abs(it.cx - p.cx) }
     if (target != null) {
-        flurryTarget = target
-        flurryT = FLURRY_OFFER
+        hussTarget = target
+        hussT = HUSS_OFFER
     } else slow = max(slow, .5f)
 }
 
-fun Game.startFlurry() {
-    val target = flurryTarget ?: return
-    flurryT = 0f
-    rushHits = if (has("FLURRY KING")) 12 else 8
-    rushT = 0f
-    swing = null; rollT = 0f; slamming = false; drinkT = 0f; guarding = false
-    sound(Snd.FLURRY)
-    announce("FLURRY RUSH")
+fun Game.startHuss() {
+    val target = hussTarget ?: return
+    hussT = 0f
+    rushMax = if (has("HUSS KING")) 14 else 10
+    rushTime = if (has("HUSS KING")) RUSH_TIME + .6f else RUSH_TIME
+    rushLeft = rushTime
+    rushHits = 0
+    rushCool = 0f
+    // The press that starts the rush is also its first hit.
+    rushQueued = 1
+    swing = null; rollT = 0f; slamming = false; drinkT = 0f; guarding = false; aiming = false
+    sound(Snd.HUSS)
+    announce("HUSS RUSH")
     dashTo(target)
 }
 
@@ -73,23 +84,28 @@ private fun Game.dashTo(e: Enemy) {
     p.vx = 0f; p.vy = 0f
 }
 
-/** Time stands still for foes while the hero wails on one of them. */
-fun Game.updateFlurry(dt: Float) {
-    var target = flurryTarget
+/**
+ * Time stands still for foes, but nothing happens on its own: every hit is one press of HIT.
+ * Filling the counter, or having landed a few when time runs out, throws the finisher.
+ */
+fun Game.updateHuss(dt: Float) {
+    var target = hussTarget
     if (target == null || target.dead) {
         target = enemies.filter { !it.dead && abs(it.cx - p.cx) < 90 && abs(it.cy - p.cy) < 50 }.minByOrNull { abs(it.cx - p.cx) }
-        if (target == null) { endFlurry(); return }
-        flurryTarget = target
+        if (target == null) { endHuss(); return }
+        hussTarget = target
         dashTo(target)
     }
     p.vx = 0f; p.vy = 0f
-    rushT -= dt
-    if (rushT > 0f) return
-    // Mashing HIT speeds the rush up.
-    rushT = if (mashed) .07f else .12f
-    mashed = false
-    rushHits--
-    val last = rushHits <= 0
+    rushLeft -= dt
+    rushCool -= dt
+    val timeUp = rushLeft <= 0f
+    if (timeUp && rushHits < RUSH_FINISH) { endHuss(); return }
+    if (!timeUp && (rushQueued == 0 || rushCool > 0f)) return
+    if (rushQueued > 0) rushQueued--
+    rushCool = RUSH_GAP
+    rushHits++
+    val last = timeUp || rushHits >= rushMax
     val moves = Moves.of(melee.weapon.style)
     combo = if (last) 2 else (combo + 1) % 2
     swing = moves[combo]
@@ -97,7 +113,7 @@ fun Game.updateFlurry(dt: Float) {
     if (rushHits % 3 == 1) ghost(if (rushHits % 2 == 0) 0x40F0D0 else 0xFF60E0)
     val s = swing!!
     slashes.add(Slash(p.cx + rng.nextInt(-4, 5), p.y + 11 + rng.nextInt(-5, 6), face, s.from, s.to, melee.reach * .9f + 8f, melee.color, 9f))
-    sound(Snd.SWING)
+    shout(last)
     val dmg = melee.weapon.dmg * power() * melee.quality * statBoost(melee.weapon.vibe) * if (last) 2.4f else .7f
     hurtEnemy(target, dmg, last || rng.nextFloat() < .3f, face, last, melee)
     freezeT = if (last) .12f else .012f
@@ -105,13 +121,21 @@ fun Game.updateFlurry(dt: Float) {
         if (!target.dead && target.kind != Kind.BOSS) { target.vx = face * 240f; target.vy = -170f }
         burst(target.cx, target.cy, 0xFFFFFF, 30, 200f, true)
         shake = max(shake, 7f)
-        endFlurry()
+        endHuss()
     }
 }
 
-fun Game.endFlurry() {
-    rushHits = 0
-    flurryTarget = null
+/** Every rush hit gets its own "huss!". */
+private fun Game.shout(last: Boolean) {
+    sound(SHOUTS[rushHits % SHOUTS.size])
+    val colour = intArrayOf(0x80F8FF, 0xFF70B0, 0xFFF0A0)[rushHits % 3]
+    say(if (last) "HUSSS!!" else "HUSS!", p.cx - face * (8 + rng.nextInt(18)), p.y - 8 - rng.nextInt(22), colour, if (last) 3 else 1 + rushHits % 2)
+}
+
+fun Game.endHuss() {
+    rushLeft = 0f
+    rushQueued = 0
+    hussTarget = null
     swing = null
     invuln = max(invuln, .5f)
 }

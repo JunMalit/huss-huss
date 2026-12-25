@@ -2,7 +2,7 @@ plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
 android {
     namespace = "com.huss.valley"
     compileSdk = 35
-    defaultConfig { applicationId = "com.huss.valley"; minSdk = 24; targetSdk = 35; versionCode = 3; versionName = "3.0" }
+    defaultConfig { applicationId = "com.huss.valley"; minSdk = 24; targetSdk = 35; versionCode = 4; versionName = "4.0" }
     // A fixed throwaway debug key, so each new build installs over the last one and keeps the save.
     signingConfigs {
         getByName("debug") {

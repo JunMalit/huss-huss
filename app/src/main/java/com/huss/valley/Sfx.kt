@@ -36,7 +36,39 @@ object Sfx {
         Snd.BOSS -> tone(.9f, 90f, 45f, .25f, .7f)
         Snd.PARRY -> tone(.3f, 1500f, 1100f, .08f, .55f)
         Snd.BLOCK -> tone(.09f, 240f, 160f, .3f, .4f)
-        Snd.FLURRY -> tone(.45f, 200f, 1400f, .15f, .35f)
+        Snd.HUSS -> tone(.45f, 200f, 1400f, .15f, .35f)
+        Snd.SHOUT1 -> huss(188f, 640f, 1200f)
+        Snd.SHOUT2 -> huss(222f, 700f, 1300f)
+        Snd.SHOUT3 -> huss(160f, 590f, 1100f)
+    }
+
+    /** A shouted "huss": a breath, a short vowel with two mouth resonances, then a hiss. */
+    private fun huss(pitch: Float, first: Float, second: Float): ShortArray {
+        val n = (.24f * RATE).toInt()
+        var seed = 4321
+        var phase = 0f
+        var last = 0f
+        val r = .965f
+        val state = Array(2) { FloatArray(2) }
+        fun ring(i: Int, hz: Float, x: Float): Float {
+            val y = 2 * r * cos(6.2832f * hz / RATE) * state[i][0] - r * r * state[i][1] + x * (1 - r)
+            state[i][1] = state[i][0]; state[i][0] = y
+            return y
+        }
+        return ShortArray(n) { i ->
+            val t = i / RATE.toFloat()
+            seed = seed * 1103515245 + 12345
+            val rand = ((seed shr 16) and 0x7fff) / 16384f - 1f
+            val hiss = rand - last
+            last = rand
+            phase += pitch * (1.15f - t * 1.4f) / RATE
+            val voice = (phase % 1f) * 2 - 1
+            val breath = if (t < .04f) rand * .22f * (1 - t / .04f) else 0f
+            val open = if (t < .02f) 0f else if (t < .045f) (t - .02f) / .025f else max(0f, 1f - max(0f, t - .1f) / .05f)
+            val mouth = (ring(0, first, voice) * 3.2f + ring(1, second, voice) * 2f) * open
+            val s = if (t > .12f) hiss * .2f * min(1f, (t - .12f) / .02f) * max(0f, 1f - max(0f, t - .17f) / .07f) else 0f
+            ((breath + mouth * .8f + s) * 24000).toInt().coerceIn(-32000, 32000).toShort()
+        }
     }
 
     /** A two-bar loop: bass, arpeggio, kick and hat. Each district has its own key and tempo. */

@@ -222,7 +222,7 @@ object Art {
         val round = w == WeaponArt.LID || w == WeaponArt.STOP || w == WeaponArt.MIRROR || w == WeaponArt.FLOAT || w == WeaponArt.SHIELD
         val len = when (w) { WeaponArt.PLATE, WeaponArt.PAN -> 8f; WeaponArt.BALL, WeaponArt.DISC, WeaponArt.VINYL, WeaponArt.BALLOON -> 5f
             WeaponArt.SELFIE, WeaponArt.SPEAR -> 8f; WeaponArt.NONE -> 0f; else -> 6.5f }
-        val k = if (w == WeaponArt.SPEAR || w == WeaponArt.SELFIE || w == WeaponArt.SWORD) 1.6f else 2f
+        val k = if (w == WeaponArt.SPEAR || w == WeaponArt.SELFIE || w == WeaponArt.SWORD) .82f else 1f
         // Centre the drawing on (32, 32).
         val a = if (round) 90f else 135f
         val d = if (round) 0f else len * k
@@ -231,5 +231,5 @@ object Art {
     }
 
     /** Draws an icon centred on logical (x, y), with its outline. */
-    fun drawIcon(g: Gfx, w: WeaponArt, x: Float, y: Float) = icon(w).blit(g, x, y + 8f, false, rim = 0xFFFFFF)
+    fun drawIcon(g: Gfx, w: WeaponArt, x: Float, y: Float) = icon(w).blit(g, x, y + 16f, false, rim = 0xFFFFFF)
 }

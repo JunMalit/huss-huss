@@ -76,15 +76,24 @@ class Game(val save: Save, var rng: Random = Random.Default) {
     var guarding = false
     var guardBroken = 0f
     var stamina = 100f
-    /** Time left to press HIT and start a flurry rush. */
-    var flurryT = 0f
-    var flurryTarget: Enemy? = null
+    /** Time left to press HIT and start a huss rush. */
+    var hussT = 0f
+    var hussTarget: Enemy? = null
     var rushHits = 0
-    var rushT = 0f
-    var mashed = false
+    var rushMax = 0
+    var rushLeft = 0f
+    var rushTime = RUSH_TIME
+    var rushCool = 0f
+    var rushQueued = 0
+    val rushing get() = rushLeft > 0f
     var counter = 0f
     var hits = 0
     var aiming = false
+    /** Aim direction while the throw is held in mid air. [aimFree] is false until the stick is used. */
+    var aimX = 1f
+    var aimY = 0f
+    var aimFree = false
+    private var realDt = 0f
     var skill = Content.skills[0]
     var skillCd = 0f
     var rangedCd = 0f
@@ -174,8 +183,8 @@ class Game(val save: Save, var rng: Random = Random.Default) {
         face = 1; safeX = p.x; safeY = p.y
         enemies.clear(); pending.clear(); shots.clear(); newShots.clear(); parts.clear(); floaters.clear()
         slashes.clear(); zaps.clear(); corpses.clear(); orbs.clear(); traps.clear(); loot.clear(); rings.clear(); ghosts.clear()
-        parryT = 0f; parryCd = 0f; guarding = false; guardBroken = 0f; stamina = 100f; flurryT = 0f; rushHits = 0
-        flurryTarget = null; counter = 0f; aiming = false
+        parryT = 0f; parryCd = 0f; guarding = false; guardBroken = 0f; stamina = 100f; hussT = 0f; rushLeft = 0f; rushQueued = 0
+        hussTarget = null; counter = 0f; aiming = false
         wallX = -300f; camX = 0f; camY = 40f; stageTime = 0f; bossSeen = false
         swing = null; rollT = 0f; slamming = false; drinkT = 0f; turretT = 0f; skillCd = 0f; invuln = 1f
         recover = 0f; hype = 0f; freezeT = 0f; slow = 0f
@@ -206,17 +215,19 @@ class Game(val save: Save, var rng: Random = Random.Default) {
     fun step(rawDt: Float) {
         if (screen != Screen.PLAY) return
         time += rawDt
+        realDt = rawDt
         shake = max(0f, shake - rawDt * 14f)
         bannerT -= rawDt
         if (freezeT > 0f) { freezeT -= rawDt; return }
         var dt = rawDt
         if (slow > 0f) { slow -= rawDt; dt *= .4f }
-        // A flurry rush (and the chance to start one) slows everything except the hero.
+        // A huss rush (and the chance to start one) slows everything except the hero.
         var world = dt
         var hero = dt
-        if (flurryT > 0f) { flurryT -= rawDt; world = rawDt * .14f; hero = rawDt * .75f; if (flurryT <= 0f) flurryTarget = null }
-        if (rushHits > 0) { world = rawDt * .03f; hero = rawDt }
-        if (aiming) world = min(world, rawDt * .35f)
+        if (hussT > 0f) { hussT -= rawDt; world = rawDt * .14f; hero = rawDt * .75f; if (hussT <= 0f) hussTarget = null }
+        if (rushing) { world = rawDt * .03f; hero = rawDt }
+        // Bullet time while a mid-air throw is being aimed.
+        else if (aiming) { world = min(world, rawDt * .1f); hero = min(hero, rawDt * .16f) }
         stageTime += world
         updatePlayer(hero)
         if (screen != Screen.PLAY) return
@@ -267,11 +278,11 @@ class Game(val save: Save, var rng: Random = Random.Default) {
     private fun updatePlayer(dt: Float) {
         invuln -= dt; hurtT -= dt; rollCd -= dt; comboGrace -= dt; rollCrit -= dt; hype -= dt; adrenaline -= dt
         dropT -= dt; rangedCd -= dt; shootT -= dt; parryT -= dt; parryCd -= dt; guardBroken -= dt; counter -= dt
-        if (rushHits > 0) {
+        if (rushing) {
             invuln = max(invuln, .1f)
-            if (input.take(Btn.MELEE)) mashed = true
+            if (input.take(Btn.MELEE)) rushQueued = min(2, rushQueued + 1)
             for (b in Btn.values()) input.take(b)
-            updateFlurry(dt)
+            updateHuss(dt)
             return
         }
         skillCd -= dt * if (has("BIG LUNGS")) 1.43f else 1f
@@ -285,6 +296,7 @@ class Game(val save: Save, var rng: Random = Random.Default) {
         if (input.take(Btn.JUMP)) jumpBuf = .13f else jumpBuf -= dt
         if (input.take(Btn.ROLL) && rollCd <= 0f && rollT <= 0f) {
             if (dir != 0) face = dir
+            if (aiming) { aiming = false; rangedCd = .3f }
             rollT = .32f; rollCd = .55f; perfectDone = false; swing = null; drinkT = 0f; slamming = false; parryT = 0f
             ghost(outfit().scarf)
             val (danger, source) = threat()
@@ -310,21 +322,20 @@ class Game(val save: Save, var rng: Random = Random.Default) {
         guarding = input.down(Btn.PARRY) && p.ground && rollT <= 0f && drinkT <= 0f && !slamming && guardBroken <= 0f
         if (guarding) { if (!wasGuarding) swing = null; stamina = max(0f, stamina - dt * 6f) }
         if (input.take(Btn.USE)) interact()
-        val wantRanged = input.take(Btn.RANGED) || input.down(Btn.RANGED)
+        val tappedRanged = input.take(Btn.RANGED)
         val tappedMelee = input.take(Btn.MELEE)
 
         val busy = rollT > 0f || drinkT > 0f || guarding || guardBroken > 0f
-        if (tappedMelee && flurryT > 0f) { startFlurry(); return }
+        if (tappedMelee && hussT > 0f) { startHuss(); return }
         if (tappedMelee && !busy) {
             if (!p.ground && input.down(Btn.DOWN)) startSlam()
             else if (swing == null) startSwing() else queued = true
         }
         if (swing == null && input.down(Btn.MELEE) && !busy && !slamming) startSwing()
-        // Hold THROW in mid air to slow time and line the shot up.
-        aiming = !p.ground && input.down(Btn.RANGED) && stamina > 0f && !busy
-        if (aiming) { stamina = max(0f, stamina - dt * 45f); p.vy = min(p.vy, 40f) }
-        else if (!guarding && parryT <= 0f) stamina = min(100f, stamina + dt * (28f + stats[2] * 4f))
-        if (wantRanged && rangedCd <= 0f && !busy && swing == null) shoot()
+        if (!guarding && parryT <= 0f && !aiming) stamina = min(100f, stamina + dt * (28f + stats[2] * 4f))
+        updateThrow(tappedRanged, busy)
+        // While aiming, the stick points the throw instead of walking.
+        if (aiming) dir = 0
 
         val speed = (if (has("FRESH KICKS")) 140f else 118f) * (if (hype > 0f) 1.15f else 1f) * (if (guarding) .35f else 1f)
         val s = swing
@@ -503,25 +514,67 @@ class Game(val save: Save, var rng: Random = Random.Default) {
         if (rng.nextFloat() < .2f) drop(Loot(c.x + 8, c.y - 4, Drop.FOOD))
     }
 
-    private fun shoot() {
+    /** Ground throws fire straight away; in mid air, holding slows time until the button is let go. */
+    private fun updateThrow(tapped: Boolean, busy: Boolean) {
+        val held = input.down(Btn.RANGED)
+        if (aiming) {
+            if (input.aimX != 0f || input.aimY != 0f) {
+                aimX = input.aimX; aimY = input.aimY; aimFree = true
+                if (abs(aimX) > .25f) face = if (aimX > 0f) 1 else -1
+            }
+            stamina = max(0f, stamina - realDt * 34f)
+            p.vy = min(p.vy, 40f)
+            if (!held || stamina <= 0f || p.ground || slamming || busy) releaseThrow()
+            return
+        }
+        if (!(held || tapped) || busy || swing != null || slamming || rangedCd > 0f) return
+        if (p.ground) { shoot(); return }
+        aiming = true; aimFree = false
+        aimX = face.toFloat(); aimY = 0f
+        if (!held) releaseThrow()
+    }
+
+    private fun releaseThrow() {
+        aiming = false
+        shoot(aimFree)
+    }
+
+    /** Launch velocity of a thrown weapon, shared with the aiming preview. */
+    fun shotVelocity(style: Style, free: Boolean): Pair<Float, Float> {
+        if (free) {
+            val speed = when (style) { Style.BALL, Style.LOB -> 265f; Style.BOOMERANG -> 290f; else -> 390f }
+            return aimX * speed to aimY * speed
+        }
+        return when (style) {
+            Style.BALL -> face * 210f to -110f
+            Style.LOB -> face * 190f to -150f
+            Style.BOOMERANG -> face * 290f to 0f
+            else -> face * 390f to 0f
+        }
+    }
+
+    private fun shoot(free: Boolean = false) {
         val g = ranged
         val w = g.weapon
         val rate = g.speed * (if (hype > 0f) .55f else 1f)
         val dmg = w.dmg * power() * g.quality * statBoost(w.vibe)
         val x = p.cx + face * 8
         val y = p.y + 8
-        fun add(vy: Float, lift: Float = 0f, mul: Float = 1f) {
+        val (vx, vy) = shotVelocity(w.style, free)
+        fun add(turn: Float, lift: Float = 0f, mul: Float = 1f) {
+            val dx = vx * cos(turn) - vy * sin(turn)
+            val dy = vx * sin(turn) + vy * cos(turn)
             val shot = when (w.style) {
-                Style.BALL -> Shot(x, y, face * 210f, -110f + lift, ShotType.BALL, true, dmg * mul, w.color).also { it.bounces = 3; it.life = 1.8f }
-                Style.BOOMERANG -> Shot(x, y + 3 + lift * .1f, face * 290f, 0f, ShotType.BOOMERANG, true, dmg * mul, w.color).also { it.life = 1.6f }
-                Style.LOB -> Shot(x, y, face * 190f, -150f + lift, ShotType.BOMB, true, dmg * mul, w.color)
-                else -> Shot(x, y + 3, face * 390f, vy + lift * .3f, ShotType.PELLET, true, dmg * mul, w.color).also { it.life = .9f }
+                Style.BALL -> Shot(x, y, dx, dy + lift, ShotType.BALL, true, dmg * mul, w.color).also { it.bounces = 3; it.life = 1.8f }
+                Style.BOOMERANG -> Shot(x, y + 3 + lift * .1f, dx, dy, ShotType.BOOMERANG, true, dmg * mul, w.color).also { it.life = 1.6f; it.aimed = free }
+                Style.LOB -> Shot(x, y, dx, dy + lift, ShotType.BOMB, true, dmg * mul, w.color)
+                else -> Shot(x, y + 3, dx, dy + lift * .3f, ShotType.PELLET, true, dmg * mul, w.color).also { it.life = .9f }
             }
             shot.crit = w.crit
             shot.gear = g
             newShots.add(shot)
         }
-        if (w.style == Style.SPREAD) for (a in -1..1) add(a * 70f) else add(0f)
+        if (w.style == Style.SPREAD) for (a in -1..1) add(a * .18f * face) else add(0f)
         if (g.has(Trait.DOUBLE)) add(0f, -60f, .6f)
         rangedCd = when (w.style) {
             Style.BOOMERANG -> .9f
@@ -704,7 +757,7 @@ class Game(val save: Save, var rng: Random = Random.Default) {
     fun hurtPlayer(amount: Float, fromDir: Int, ignoreRoll: Boolean = false, hazard: Boolean = false,
                    source: Enemy? = null, shot: Shot? = null, blockable: Boolean = true): Boolean {
         if (screen != Screen.PLAY) return false
-        if (rushHits > 0 && !hazard) return false
+        if (rushing && !hazard) return false
         if (rollT > 0f && !ignoreRoll) {
             if (rollT > .14f) perfectDodge(source)
             return false
@@ -721,7 +774,8 @@ class Game(val save: Save, var rng: Random = Random.Default) {
         invuln = if (has("HEADBAND")) 1.4f else .8f
         hurtT = .22f
         drinkT = 0f
-        flurryT = 0f; flurryTarget = null; rushHits = 0
+        hussT = 0f; hussTarget = null; rushLeft = 0f
+        if (aiming) { aiming = false; rangedCd = .4f }
         if (fromDir != 0) { p.vx = fromDir * 140f; p.vy = -110f; swing = null }
         slamming = false
         shake = max(shake, 6f)
@@ -747,7 +801,17 @@ class Game(val save: Save, var rng: Random = Random.Default) {
             when (s.type) {
                 ShotType.LOB, ShotType.BOMB, ShotType.BALL, ShotType.BOUNCE -> s.vy += 520f * dt
                 ShotType.RAIN -> s.vy += 300f * dt
-                ShotType.BOOMERANG -> {
+                ShotType.BOOMERANG -> if (s.aimed) {
+                    if (s.t < .4f) { val drag = 1f - min(1f, dt * 2.2f); s.vx *= drag; s.vy *= drag }
+                    else {
+                        val dx = p.cx - s.x; val dy = p.y + 11 - s.y
+                        val d = max(1f, hypot(dx, dy))
+                        s.vx += dx / d * 900f * dt; s.vy += dy / d * 900f * dt
+                        val v = hypot(s.vx, s.vy)
+                        if (v > 330f) { s.vx *= 330f / v; s.vy *= 330f / v }
+                        if (d < 10f) s.life = 0f
+                    }
+                } else {
                     s.vx -= (if (s.vx > 0 || s.t < .3f) sign(s.x - s.startX + .01f) else sign(s.x - p.cx)) * 700f * dt
                     s.vx = s.vx.coerceIn(-330f, 330f)
                     s.y += (p.y + 11 - s.y) * min(1f, dt * 3f)

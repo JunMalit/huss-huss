@@ -4,11 +4,13 @@ import kotlin.math.*
 
 /** Draws the world. Holds only visual state (sprite buffers, tile art and the scarf). */
 class Render {
-    private val small = Sprite(128)
-    private val mid = Sprite(192)
-    private val big = Sprite(256)
+    private val small = Sprite(96)
+    private val mid = Sprite(128)
+    private val big = Sprite(176)
     private val scarfX = FloatArray(12)
     private val scarfY = FloatArray(12)
+    private val spine = FloatArray(22)
+    private val backdrop = Backdrop()
     private var tileArt: Tiles? = null
     private var tileBiome = -1
 
@@ -19,26 +21,58 @@ class Render {
         val fcy = ((game.camY + sy) * SS).toInt() / SS.toFloat()
         val cx = fcx.toInt()
         val cy = fcy.toInt()
-        background(g, game, cx, cy)
+        backdrop.draw(g, (game.depth / 2) % Content.biomes.size, game.time, cx, cy)
         tiles(g, game, fcx, fcy)
         props(g, game, cx, cy)
         ghosts(g, game, fcx, fcy)
-        for (e in game.enemies) if (e.cx - cx > -80 && e.cx - cx < g.w + 80) enemy(g, game, e, fcx, fcy)
+        for (e in game.enemies) if (e.cx - cx > -90 && e.cx - cx < g.w + 90) enemy(g, game, e, fcx, fcy)
         player(g, game, fcx, fcy)
         effects(g, game, cx, cy)
         foreground(g, game, cx, cy)
         if (game.mod == Mod.BLACKOUT) darkness(g, game, cx, cy)
         wall(g, game, cx)
         bulletTime(g, game)
+        aimGuide(g, game, fcx, fcy)
         vignette(g)
-        for (f in game.floaters) g.center(f.text, (f.x - cx).toInt(), (f.y - cy).toInt(), f.color, f.scale)
+        for (f in game.floaters) {
+            val x = (f.x - cx).toInt(); val y = (f.y - cy).toInt()
+            if (f.scale >= 2) g.title(f.text, x, y - 2, f.color, f.scale - 1) else g.center(f.text, x, y, f.color, f.scale)
+        }
+    }
+
+    /** Where a mid-air throw will go: a dotted flight path and a reticle. */
+    private fun aimGuide(g: Gfx, game: Game, cx: Float, cy: Float) {
+        if (!game.aiming) return
+        val style = game.ranged.weapon.style
+        val color = game.ranged.weapon.color
+        var (vx, vy) = game.shotVelocity(style, game.aimFree)
+        var x = game.p.cx + game.face * 8
+        var y = game.p.y + 8 + if (style == Style.BALL || style == Style.LOB) 0f else 3f
+        val gravity = if (style == Style.BALL || style == Style.LOB) 520f else 0f
+        var lx = x; var ly = y
+        val dt = .03f
+        for (i in 1..16) {
+            vy += gravity * dt
+            x += vx * dt; y += vy * dt
+            if (game.level.tile((x / TILE).toInt(), (y / TILE).toInt()) == SOLID) break
+            lx = x; ly = y
+            val march = (i + (game.time * 24).toInt()) % 3 == 0
+            val px = (x - cx).toInt(); val py = (y - cy).toInt()
+            g.rect(px - 2, py - 2, 4, 4, INK)
+            g.rect(px - 1, py - 1, 2, 2, if (march) 0xFFFFFF else color)
+        }
+        val rx = lx - cx; val ry = ly - cy
+        g.ring(rx, ry, 8f, INK, 1f, 3f)
+        g.ring(rx, ry, 7f, 0xFFFFFF)
+        for (d in intArrayOf(-1, 1)) { g.rect((rx + d * 9 - 2).toInt(), ry.toInt(), 5, 1, color); g.rect(rx.toInt(), (ry + d * 9 - 2).toInt(), 1, 5, color) }
+        g.glow(rx, ry, 18f, color, .5f)
     }
 
     /** Cool wash and speed lines while time is bent. */
     private fun bulletTime(g: Gfx, game: Game) {
-        val rush = game.rushHits > 0
-        if (!rush && game.flurryT <= 0f && !game.aiming) return
-        g.rectA(0, 0, g.w, VH, 0x102860, .2f)
+        val rush = game.rushing
+        if (!rush && game.hussT <= 0f && !game.aiming) return
+        g.rectA(0, 0, g.w, VH, 0x102860, if (game.aiming) .34f else .2f)
         for (i in 0 until if (rush) 26 else 12) {
             val h = hash(i * 13 + (game.time * 30).toInt())
             val y = (h % VH).toFloat()
@@ -52,130 +86,32 @@ class Render {
     /** Dark shapes sliding past in front of everything, for depth. */
     private fun foreground(g: Gfx, game: Game, cx: Int, cy: Int) {
         val index = (game.depth / 2) % Content.biomes.size
-        val dark = mix(Content.biomes[index].near, 0x000000, .72f)
-        val shift = (cx * 1.35f).toInt()
-        for (i in shift / 190 - 1..(shift + g.w) / 190 + 1) {
+        val dark = 0x190A2E
+        val edge = mix(Districts.of(index).midRim, dark, .55f)
+        val shift = (cx * 1.3f).toInt()
+        for (i in shift / 210 - 1..(shift + g.w) / 210 + 1) {
             val h = hash(i * 53 + index * 7)
-            val x = i * 190 - shift + h % 80
-            if (h % 3 == 0) {
-                // Hanging cable or vine.
-                val len = 22 + h % 40
-                var px = x.toFloat()
-                for (k in 0 until len step 3) { val nx = x + sin(game.time * 1.2f + h + k * .06f) * k * .09f
-                    g.line(px, k - 3f - cy * .2f, nx, k - cy * .2f, dark); px = nx }
-                g.disc(px, len - cy * .2f, 3f, dark)
-            } else if (h % 3 == 1) {
-                for (k in -4..4) g.line(x + k * 2f, VH.toFloat(), x + k * 4.5f + sin(game.time * 2 + k + h) * 2, VH - 15f + abs(k) * 2, dark)
-            }
-        }
-    }
-
-    fun background(g: Gfx, game: Game, cx: Int, cy: Int) {
-        val index = (game.depth / 2) % Content.biomes.size
-        val b = Content.biomes[index]
-        val t = game.time
-        for (y in 0 until VH * SS) g.fill(0, y, g.pw, 1, mix(b.skyTop, b.skyLow, y / (170f * SS)))
-        for (i in 0 until 40) {
-            val h = hash(i)
-            if ((h + (t * 2).toInt()) % 7 != 0) g.blend(h % g.w, (h / 977) % 90, 0xFFFFFF, .5f)
-        }
-        val mx = g.w - 80
-        g.glow(mx.toFloat(), 44f, 46f, b.light, .35f)
-        g.disc(mx.toFloat(), 44f, 14f, mix(b.light, 0xFFFFFF, .6f))
-        g.disc(mx - 5f, 40f, 12f, mix(b.skyTop, b.skyLow, .25f))
-
-        // Slow cloud bands.
-        for (i in 0 until 7) {
-            val h = hash(i + 41)
-            val x = Math.floorMod((h % 900 - cx * .06f - t * (2 + i % 3)).toInt(), g.w + 160) - 80
-            val y = 18f + h / 911 % 76
-            for (k in 0 until 5) g.disc(x + k * 13f, y + (hash(h + k) % 5), 6f + hash(h + k * 3) % 7, mix(b.skyLow, b.light, .25f), .13f)
-        }
-        // A faint, far-off layer for depth.
-        val haze = mix(b.far, b.skyLow, .55f)
-        for (i in (cx * .08f).toInt() / 26 - 1..((cx * .08f).toInt() + g.w) / 26 + 1) {
-            val h = hash(i + 7777 + index)
-            val x = i * 26 - (cx * .08f).toInt()
-            g.rect(x, 62 + h % 40 - cy / 8, 22, VH, haze)
-            if (h % 4 == 0) g.rect(x + 10, 48 + h % 40 - cy / 8, 2, 14, haze)
-        }
-        // Far skyline.
-        var shift = (cx * .2f).toInt()
-        for (i in shift / 40 - 1..(shift + g.w) / 40 + 1) {
-            val h = hash(i + index * 1000)
-            val x = i * 40 - shift
-            val top = 72 + h % 56 - cy / 4
-            g.rect(x, top, 34, VH - top, b.far)
-            if (index == 0) for (k in 0 until 10) g.rect(x + k, top - k, 34 - k * 2, 1, b.far)
-            else g.rect(x + 8 + h % 12, top - 8, 3, 8, b.far)
-            g.rect(x, top, 2, VH - top, mix(b.far, b.light, .18f))
-            for (k in 0 until 12) {
-                val wh = hash(h + k)
-                val wx = x + 5 + (k % 3) * 9; val wy = top + 6 + (k / 3) * 11
-                if (wh % 4 == 0) { g.rect(wx, wy, 4, 5, mix(b.far, b.light, .65f)); g.rect(wx + 2, wy, 1, 5, b.far) }
-                else g.rect(wx, wy, 4, 5, shade(b.far, .8f))
-            }
-        }
-        // Ground haze between the layers.
-        for (k in 0 until 12) g.rectA(0, 130 - cy / 3 + k * 5, g.w, 5, b.skyLow, .045f * k)
-        // Mid layer, different in each district.
-        shift = (cx * .45f).toInt()
-        for (i in shift / 56 - 1..(shift + g.w) / 56 + 1) {
-            val h = hash(i * 7 + index)
-            val x = i * 56 - shift
-            val base = 196 - cy / 2
-            when (index) {
-                0 -> {
-                    g.rect(x + 20, base - 30, 5, 40, b.near)
-                    g.disc(x + 22f, base - 40f - h % 14, 15f + h % 6, b.near)
-                    g.disc(x + 34f, base - 30f, 11f, b.near)
+            val x = i * 210 - shift + h % 90
+            if (h % 2 == 0) {
+                // A clump of leaves (or a lighting rig) hanging into the top of the view.
+                for (k in 0 until 26) {
+                    val q = hash(h + k)
+                    val lx = x + q % 46 - 23; val ly = q / 47 % 16 - 6 - cy / 8
+                    g.rect(lx, ly, 9, 4, dark); g.rect(lx + 2, ly - 1, 5, 6, dark)
+                    if (k % 5 == 0) g.rect(lx + 2, ly + 5, 5, 1, edge)
                 }
-                1 -> {
-                    g.rect(x, base - 62 - h % 20, 46, 90, b.near)
-                    val neon = if (h % 2 == 0) 0xFF5080 else 0x40E0FF
-                    if (h % 3 != 0 && (h + (t * 3).toInt()) % 11 != 0) {
-                        g.rect(x + 8, base - 48, 30, 9, neon)
-                        g.glow(x + 23f, base - 44f, 26f, neon, .25f)
-                    }
+                for (k in 0..2) {
+                    val len = 14 + hash(h + k * 9) % 22
+                    val vx = x - 14 + k * 13
+                    val sway = sin(game.time * 1.3f + h + k) * 2
+                    g.line(vx.toFloat(), 4f, vx + sway, len.toFloat() - cy / 8, dark, 1f, 2)
                 }
-                2 -> {
-                    for (k in 0 until 56 step 7) g.line(x + k.toFloat(), base - 50f, x + k + 14f, base.toFloat(), b.near)
-                    g.rect(x, base - 52, 56, 3, b.near)
-                    if (h % 3 == 0) {
-                        g.rect(x + 26, base - 96, 3, 96, b.near)
-                        g.glow(x + 27f, base - 96f, 30f, b.light, .4f)
-                    }
-                }
-                3 -> {
-                    g.rect(x + 4, 0, 12, VH, b.near)
-                    for (k in 0 until 40 + h % 40 step 6) g.rect(x + 36 + (k / 6) % 2, k, 3, 4, b.near)
-                    g.disc(x + 37f, 48f + h % 40, 8f, b.near)
-                }
-                else -> {
-                    val bounce = (sin(t * 6 + i) * 3).toInt()
-                    for (k in 0..3) g.disc(x + k * 14f, base - 14f - hash(h + k) % 12 + bounce * (k % 2), 8f, b.near)
-                    g.rect(x, base - 12, 56, 40, b.near)
+            } else {
+                for (k in -5..5) {
+                    val tip = VH - 16f + abs(k) * 2 + hash(h + k) % 5
+                    g.line(x + k * 2f, VH.toFloat(), x + k * 4.5f + sin(game.time * 2 + k + h) * 1.5f, tip, dark, 1f, 2)
                 }
             }
-        }
-        if (index == 4) for (k in 0..3) {
-            val x = g.w * (k + .5f) / 4
-            val sway = sin(t * 1.3f + k * 2) * 60
-            val col = if (k % 2 == 0) 0xFF40E0 else 0x40F0FF
-            var y = 0
-            while (y < 170) { g.glow(x + sway * y / 170f, y.toFloat(), 5f + y * .08f, col, .09f); y += 10 }
-        }
-        // Shafts of light.
-        for (k in 0 until 3) {
-            val x = Math.floorMod((k * 190 - cx * .3f).toInt(), g.w + 120) - 60
-            for (y in 0 until 180 step 6) g.rectA(x - y / 3, y, 14 + y / 9, 6, b.light, .05f * (1f - y / 200f))
-        }
-        // Drifting motes.
-        for (i in 0 until 24) {
-            val h = hash(i + 99)
-            val x = Math.floorMod((h % 700 + t * (6 + h % 9) - cx * .7f).toInt(), g.w)
-            val y = Math.floorMod((h / 701 % 200 + sin(t + i) * 6 + if (index == 1) t * 14 else -t * 5).toInt(), 190)
-            g.blend(x, y, b.light, .6f)
         }
     }
 
@@ -183,7 +119,7 @@ class Render {
         val l = game.level
         val b = game.biome
         val index = (game.depth / 2) % Content.biomes.size
-        if (tileBiome != index) { tileBiome = index; tileArt = Tiles(b, index) }
+        if (tileBiome != index) { tileBiome = index; tileArt = Tiles(index) }
         val art = tileArt!!
         val n = TILE * SS
         val ox = (cx * SS).toInt()
@@ -200,8 +136,9 @@ class Render {
                     val open = l.tile(tx, ty - 1) != SOLID
                     val deep = !open && l.tile(tx, ty - 2) == SOLID
                     g.image((if (open) art.top else if (deep) art.deep else art.body)[h % 4], n, x, y)
-                    if (l.tile(tx - 1, ty) != SOLID) { g.fill(x, y, 2, n, shade(b.ground, 1.6f)); g.fill(x + 2, y, 2, n, shade(b.ground, 1.15f)) }
-                    if (l.tile(tx + 1, ty) != SOLID) g.fill(x + n - 5, y, 5, n, shade(b.ground, .48f))
+                    val look = Districts.of(index)
+                    if (l.tile(tx - 1, ty) != SOLID) g.fill(x, y, 1, n, mix(look.stone[0], look.warm, .55f))
+                    if (l.tile(tx + 1, ty) != SOLID) g.fill(x + n - 2, y, 2, n, look.mortar)
                     if (open && ty >= 1 && l.tile(tx, ty - 1) == AIR) decor(g, game, index, h, lx, ly)
                 }
                 PLAT -> {
@@ -215,11 +152,11 @@ class Render {
                         else g.disc(tip, ly + 6 + len, 2f, shade(b.edge, .8f))
                     }
                 }
-                SPIKE -> for (k in 0 until 4) for (j in 0 until 18) {
-                    val w = max(1, j * 7 / 18)
-                    val sx = x + k * 8 + 4 - w / 2
-                    g.fill(sx, y + 14 + j, w, 1, if (j < 3) 0xFFFFFF else 0xB0A8C8)
-                    g.fill(sx + w / 2 + 1, y + 14 + j, w / 2, 1, if (j < 3) 0xE0E0F0 else 0x605878)
+                SPIKE -> for (k in 0 until 3) for (j in 0 until 9) {
+                    val w = 1 + j * 4 / 9
+                    val sx = x + 1 + k * 5 + (4 - w) / 2
+                    g.fill(sx, y + 7 + j, w, 1, if (j < 2) 0xFFFFFF else 0xC0B8E0)
+                    if (w > 2) g.fill(sx + w - w / 2, y + 7 + j, w / 2, 1, 0x605080)
                 }
                 PAD -> {
                     g.rect(lx.toInt() + 1, ly.toInt() + 11, 14, 5, 0x282038)
@@ -237,7 +174,7 @@ class Render {
         if (h % 3 == 0) for (k in 0 until 5) {
             val bx = x + 2 + hash(h + k) % 12
             val tall = 2f + hash(h + k * 5) % 4
-            g.line(bx, y, bx + sin(game.time * 2f + bx * .2f + h) * 1.4f, y - tall, shade(b.edge, .8f + k * .12f), 1f, 1)
+            g.line(bx, y, bx + sin(game.time * 2f + bx * .2f + h) * 1.4f, y - tall, if (k % 2 == 0) Districts.of(index).lip else Districts.of(index).lipLight, 1f, 1)
         }
         when (h % 29) {
             1 -> { g.disc(x + 6, y - 2, 2.2f, shade(b.detail, 1.2f)); g.disc(x + 10, y - 1, 1.5f, shade(b.detail, .9f)) }
@@ -354,12 +291,10 @@ class Render {
     private fun ghosts(g: Gfx, game: Game, cx: Float, cy: Float) {
         val outfit = game.outfit()
         for (gh in game.ghosts) {
-            Rig.humanoid(small, heroLook(outfit), gh.pose, game.melee.weapon.art)
+            Rig.hero(small, outfit, gh.pose, game.melee.weapon.art)
             small.blit(g, gh.x - cx, gh.y - cy, gh.face < 0, gh.color, 1f, (gh.t / .28f).coerceIn(0f, 1f) * .55f, solid = true)
         }
     }
-
-    private fun heroLook(o: Outfit) = Look(o.body, 0x342F56, 0xE8B48C, Hat.HOOD, o.body, o.eyes, 1f, Kit.HERO, o.scarf)
 
     private fun ease(t: Float): Float {
         val u = t.coerceIn(0f, 1f)
@@ -401,142 +336,122 @@ class Render {
     private fun player(g: Gfx, game: Game, cx: Float, cy: Float) {
         val p = game.p
         val outfit = game.outfit()
+        // The scarf is a chain of points that trails after the collar.
         val anchorX = p.cx - game.face * 1f
-        val anchorY = p.y + if (game.rollT > 0f) 16f else 6f
+        val anchorY = p.y + 1f
         if (abs(scarfX[0] - anchorX) > 60f) { scarfX.fill(anchorX); scarfY.fill(anchorY) }
         scarfX[0] = anchorX
         scarfY[0] = anchorY
         for (i in 1 until scarfX.size) {
-            scarfX[i] += -game.face * .8f + sin(game.time * 9f + i) * .35f
-            scarfY[i] += .4f + cos(game.time * 7f + i * .8f) * .2f
+            scarfX[i] += -game.face * .9f + sin(game.time * 9f + i) * .35f
+            scarfY[i] += .25f + cos(game.time * 11f - i * .9f) * .55f
             val dx = scarfX[i] - scarfX[i - 1]
             val dy = scarfY[i] - scarfY[i - 1]
             val d = hypot(dx, dy)
-            if (d > 2.4f) {
-                scarfX[i] = scarfX[i - 1] + dx / d * 2.4f
-                scarfY[i] = scarfY[i - 1] + dy / d * 2.4f
+            if (d > 3.2f) {
+                scarfX[i] = scarfX[i - 1] + dx / d * 3.2f
+                scarfY[i] = scarfY[i - 1] + dy / d * 3.2f
             }
         }
-        // Two ribbons of glowing scarf.
-        for (strand in 1 downTo 0) for (i in 1 until scarfX.size - strand * 3) {
-            val c = shade(outfit.scarf, 1.2f - i * .05f - strand * .35f)
-            g.disc(scarfX[i] - cx, scarfY[i] - cy + strand * 2.5f, 2.4f - i * .17f, c)
-            if (strand == 0 && i < 8) g.disc(scarfX[i] - cx, scarfY[i] - cy - .8f, .8f, mix(c, 0xFFFFFF, .4f))
+        for (i in 0 until 11) {
+            spine[i * 2] = (scarfX[i + 1] - scarfX[0]) * game.face
+            spine[i * 2 + 1] = scarfY[i + 1] - scarfY[0]
         }
-        val shooting = game.shootT > 0f && game.swing == null
+        val shooting = (game.shootT > 0f || game.aiming) && game.swing == null
         val art = if (game.drinkT > 0f) WeaponArt.BOTTLE else if (shooting) game.ranged.weapon.art
             else if (game.parryT > 0f || game.guarding) game.shield.weapon.art else game.melee.weapon.art
-        val pose = heroPose(game)
+        var pose = heroPose(game)
+        if (game.aiming) pose = Poses.jump.to(Poses.throwIt, 1f).let {
+            val arm = atan2(game.aimX * game.face, game.aimY) / D2R
+            Pose(30f, 70f, -20f, 50f, arm, 0f, -40f, 40f, 4f, 0f, arm)
+        }
         game.heroPose = pose
         val idleShield = if (art == game.melee.weapon.art && game.rollT <= 0f) game.shield.weapon.art else WeaponArt.NONE
-        Rig.humanoid(small, heroLook(outfit), pose, art, 1f, idleShield)
+        val rolling = if (game.rollT > 0f) (.32f - game.rollT) * 22f else -1f
+        Rig.hero(small, outfit, pose, art, idleShield, spine, game.time, rolling)
         val fx = p.cx - cx
         val fy = p.y + p.h - cy
-        val blink = game.invuln > 0f && game.rollT <= 0f && game.rushHits == 0 && (game.time * 18).toInt() % 2 == 0
+        val blink = game.invuln > 0f && game.rollT <= 0f && !game.rushing && (game.time * 18).toInt() % 2 == 0
         val tint = if (game.hurtT > 0f) 0xFF4060 else if (game.rollT > 0f && game.perfectDone) 0x40F0D0
             else if (game.hype > 0f) 0xFF50A0 else -1
-        if (p.ground) for (i in -6..6) g.blend((fx + i).toInt(), fy.toInt(), 0x000000, .45f - abs(i) * .05f)
-        small.blit(g, fx, fy, game.face < 0, tint, .55f, if (blink) .45f else 1f, rim = mix(game.biome.light, outfit.eyes, .4f))
-        g.glow(fx + game.face * 3, fy - 22f, 9f, outfit.eyes, .35f)
-        g.glow(fx, fy - 14f, 30f, outfit.eyes, .08f)
-        if (game.parryT > 0f) g.ring(fx + game.face * 8, fy - 13f, 11f + game.parryT * 20, 0xFFF0A0, .85f, 2f)
+        if (p.ground) shadow(g, fx, fy, 11)
+        small.blit(g, fx, fy, game.face < 0, tint, .55f, if (blink) .45f else 1f)
+        g.glow(fx + game.face * 4, fy - 30f, 10f, outfit.eyes, .4f)
+        if (game.parryT > 0f) g.ring(fx + game.face * 10, fy - 17f, 12f + game.parryT * 20, 0xFFF0A0, .85f, 2f)
         if (game.guarding) {
-            for (a in -5..5) g.disc(fx + game.face * (10f + cos(a * .2f) * 4), fy - 13f + a * 2.6f, 1f, 0x90C0FF, .7f)
+            for (a in -5..5) g.disc(fx + game.face * (13f + cos(a * .25f) * 4), fy - 17f + a * 3f, 1.5f, 0x90C0FF, .8f)
         }
         // Guard and focus meter, only while it matters.
         if (game.stamina < 99f) {
-            val x = (fx - 9).toInt(); val y = (fy - 34).toInt()
-            g.rect(x - 1, y - 1, 20, 4, 0x100818)
-            g.rect(x, y, (18 * game.stamina / 100f).toInt(), 2, if (game.guardBroken > 0f) 0xFF5060 else 0x60F090)
+            val x = (fx - 10).toInt(); val y = (fy - 46).toInt()
+            g.rect(x - 1, y - 1, 22, 5, INK)
+            g.rect(x, y, (20 * game.stamina / 100f).toInt(), 3, if (game.guardBroken > 0f) 0xFF5060 else if (game.aiming) 0x80E0FF else 0x60F090)
+            g.rect(x, y, (20 * game.stamina / 100f).toInt(), 1, 0xE0FFF0)
         }
-        if (game.counter > 0f && game.rushHits == 0) g.glow(fx, fy - 12f, 18f, 0xFF60A0, .2f)
+        if (game.counter > 0f && !game.rushing) g.glow(fx, fy - 16f, 22f, 0xFF60A0, .3f)
     }
 
-    private fun looks(kind: Kind): Pair<Look, WeaponArt> = when (kind) {
-        Kind.DOOMSCROLLER -> Look(0x68688C, 0x302C44, 0x9AB894, Hat.HOOD, 0x585478, 0x80E0FF, 1f, Kit.SCROLLER) to WeaponArt.PHONE
-        Kind.HATER -> Look(0x94304C, 0x282838, 0xD0A080, Hat.SPIKES, 0x50D050, 0xFF3030, 1f, Kit.HATER) to WeaponArt.BOTTLE
-        Kind.GYMBRO -> Look(0xD04048, 0x303048, 0xD8986C, Hat.BAND, 0xF0F0F0, 0x200810, 1.55f, Kit.GYM) to WeaponArt.PLATE
-        Kind.BOUNCER -> Look(0x2C2C38, 0x20202A, 0xA87058, Hat.BALD, 0x181010, 0xFFFFFF, 1.45f, Kit.BOUNCER) to WeaponArt.SHIELD
-        Kind.HYPE -> Look(0xF08030, 0x403060, 0xE8B890, Hat.MESSY, 0xFFE040, 0x200810, 1.05f, Kit.HYPE) to WeaponArt.NONE
-        else -> Look(0xA8B0E0, 0x7078B0, 0xC8D0F0, Hat.HOOD, 0x9098D0, 0xFF4080, .95f, Kit.GHOST) to WeaponArt.DAGGER
-    }
-
-    private fun enemyPose(game: Game, e: Enemy): Pose = when (e.state) {
-        State.WIND -> Poses.idle.to(Poses.wind[if (e.kind == Kind.GYMBRO) 1 else 0], ease(1f - e.t / max(.1f, e.kind.wind) + .2f))
-        State.ACT -> if (e.kind == Kind.GYMBRO) runPose(game.time * 16f) else Poses.hit[0]
-        State.STUN -> Poses.hurt
-        State.REC -> Poses.hit[0].to(Poses.idle, 1f - e.t / max(.1f, e.kind.rec))
-        else -> if (abs(e.vx) > 5f) runPose(e.walk / 7f) else Poses.idle.to(Poses.idle2, (sin(game.time * 2.5f + e.x) + 1) / 2)
+    private fun shadow(g: Gfx, x: Float, y: Float, half: Int) {
+        for (i in -half..half) {
+            val a = .5f * (1f - abs(i) / (half + 1f))
+            g.blend((x + i).toInt(), y.toInt(), INK, a)
+            g.blend((x + i).toInt(), y.toInt() + 1, INK, a)
+        }
     }
 
     private fun enemy(g: Gfx, game: Game, e: Enemy, cx: Float, cy: Float) {
         val fx = e.cx - cx
         val fy = e.y + e.h - cy
         val winding = e.state == State.WIND
+        val flash = winding && (game.time * 14).toInt() % 2 == 0
         val tint = if (e.flash > 0f) 0xFFFFFF else if (e.freeze > 0f) 0x80D0FF
-            else if (winding && (game.time * 14).toInt() % 2 == 0) 0xFF5050 else if (e.burn > 0f) 0xFF8030
+            else if (winding) 0xFF3050 else if (e.burn > 0f) 0xFF8030
             else if (e.grease > 0f) 0x806020 else if (e.soak > 0f) 0x3070E0 else -1
-        val amount = if (e.flash > 0f) .95f else .5f
+        val amount = if (e.flash > 0f) .95f else if (winding) (if (flash) .55f else .25f) else .5f
         val flip = e.face < 0
-        val rim = if (e.elite) 0xFFC030 else game.biome.light
-        if (e.elite) g.glow(fx, fy - e.h / 2, e.h, 0xFFB020, .28f)
-        if (e.ground) for (i in -(e.w / 2).toInt() - 1..(e.w / 2).toInt() + 1) g.blend((fx + i).toInt(), fy.toInt(), 0x000000, .35f)
+        val rim = if (e.elite) 0xFFD030 else 0xFFC878
+        if (e.elite) g.glow(fx, fy - e.h / 2, e.h + 6, 0xFFB020, .4f)
         val boss = e.boss
+        val duration = if (boss != null) .8f else max(.1f, e.kind.wind)
+        val act = Creatures.Act(game.time + (e.x % 7f) * .01f, e.walk, abs(e.vx) > 5f,
+            if (winding) (1f - e.t / duration).coerceIn(.05f, 1f) else 0f, e.state == State.ACT, e.state == State.STUN, e.ground)
         if (boss != null) {
-            val k = 1.8f
-            val pose = if (e.state == State.STUN) Poses.hurt else when (e.state) {
-                State.WIND -> Poses.wind[2]
-                State.ACT -> if (e.pattern == Pattern.CHARGE) runPose(game.time * 14f)
-                    else if (!e.ground) Poses.slam else if (e.pattern == Pattern.RING) Poses.jump else Poses.hit[2]
-                else -> if (abs(e.vx) > 5f) runPose(e.walk / 12f) else Poses.idle.to(Poses.idle2, (sin(game.time * 2f) + 1) / 2)
-            }
-            Rig.humanoid(big, boss.look, pose, boss.weapon, k)
-            if (e.hp < e.maxHp / 2) g.glow(fx, fy - 26f, 50f, 0xFF2040, .3f)
+            if (e.ground) shadow(g, fx, fy, 30)
+            Creatures.boss(big, Content.bosses.indexOfFirst { it.name == boss.name }, act)
+            if (e.hp < e.maxHp / 2) g.glow(fx, fy - 40f, 62f, 0xFF2040, .35f)
             big.blit(g, fx, fy, flip, tint, amount, rim = rim)
-        } else when (e.kind) {
-            Kind.BURGER -> {
-                val squash = if (winding) 1f else if (!e.ground) -1f else sin(game.time * 6 + e.x) * .25f
-                Rig.blob(small, squash, if (e.elite) 1.3f else 1f)
-                small.blit(g, fx, fy, flip, tint, amount, rim = rim)
-            }
-            Kind.NOTIF -> {
-                Rig.flyer(small, game.time * (if (winding) 30f else 14f) + e.x, if (e.elite) 1.3f else 1f)
-                small.blit(g, fx, fy + 2, false, tint, amount, rim = rim)
-                g.glow(fx, fy - 8f, 18f, 0xFF3858, .25f)
-            }
-            Kind.SPEAKER -> {
-                Rig.speaker(small, if (winding) sin(game.time * 40) * 1.5f else 0f, if (e.elite) 1.3f else 1f)
-                small.blit(g, fx, fy, false, tint, amount, rim = rim)
-            }
-            else -> {
-                val (look, art) = looks(e.kind)
-                var k = if (e.kind == Kind.GYMBRO || e.kind == Kind.BOUNCER) 1.15f else 1f
-                if (e.elite) k *= 1.3f
-                val sprite = if (k > 1.2f) mid else small
-                Rig.humanoid(sprite, look, enemyPose(game, e), art, k)
-                sprite.blit(g, fx, fy, flip, tint, amount, if (e.kind == Kind.GHOSTER && !winding) .72f else 1f, rim = rim)
-                if (e.kind == Kind.DOOMSCROLLER) g.glow(fx + e.face * 6, fy - 15f, 12f, 0x80E0FF, .3f)
-                if (e.kind == Kind.HYPE && winding) g.glow(fx, fy - 12f, 26f, 0xFF8030, .5f)
-            }
+        } else {
+            val notif = e.kind == Kind.NOTIF
+            if (e.ground && !notif) shadow(g, fx, fy, (e.w * .9f).toInt())
+            val sprite = if (e.elite) mid else small
+            Creatures.draw(sprite, e.kind, act)
+            val alpha = if (e.kind == Kind.GHOSTER && !winding) .78f else 1f
+            sprite.blit(g, fx, fy + if (notif) 3f else 0f, flip, tint, amount, alpha, rim = rim)
+            if (e.elite) { val y = (fy - e.h - 20).toInt(); g.rect(fx.toInt() - 4, y, 9, 3, INK); g.rect(fx.toInt() - 3, y + 1, 7, 1, 0xFFD030); g.rect(fx.toInt() - 3, y - 1, 1, 2, 0xFFD030); g.rect(fx.toInt(), y - 2, 1, 3, 0xFFD030); g.rect(fx.toInt() + 3, y - 1, 1, 2, 0xFFD030) }
+            if (e.kind == Kind.DOOMSCROLLER) g.glow(fx + e.face * 12, fy - 11f, 14f, 0x80E0FF, .35f)
+            if (notif) g.glow(fx, fy - 8f, 20f, 0xFF3858, .3f)
+            if (e.kind == Kind.HYPE && winding) g.glow(fx, fy - 12f, 30f, 0xFF8030, .6f)
         }
         statusMarks(g, game, e, fx, fy)
         if (winding) {
             // Red !! = dodge it. White glint = now is the moment to parry.
             val unblockable = e.kind == Kind.HYPE || boss != null && (e.pattern == Pattern.CHARGE || e.pattern == Pattern.LEAP || e.pattern == Pattern.WAVE)
-            val y = (e.y - cy).toInt() - 18
-            if (unblockable) g.text("!!", fx.toInt() - 7, y, 0xFF3040, 2) else g.text("!", fx.toInt() - 3, y, 0xFFB040, 2)
+            val y = (e.y - cy).toInt() - if (boss != null) 48 else 26
+            g.title(if (unblockable) "!!" else "!", fx.toInt(), y, if (unblockable) 0xFF3048 else 0xFFC040, 2)
             if (!unblockable && e.t < .2f) {
-                val gx = fx + e.face * 7; val gy = fy - e.h * .7f
-                g.line(gx - 9, gy, gx + 9, gy, 0xFFFFFF)
-                g.line(gx, gy - 9, gx, gy + 9, 0xFFFFFF)
-                g.glow(gx, gy, 14f, 0xFFFFFF, .7f)
+                val gx = fx + e.face * 10; val gy = fy - e.h * .7f
+                g.line(gx - 10, gy, gx + 10, gy, 0xFFFFFF)
+                g.line(gx, gy - 10, gx, gy + 10, 0xFFFFFF)
+                g.rect(gx.toInt() - 2, gy.toInt() - 2, 5, 5, 0xFFFFFF)
+                g.glow(gx, gy, 18f, 0xFFFFFF, .8f)
             }
         }
         if (boss == null && e.hp < e.maxHp) {
-            val w = max(14, e.w.toInt() + 4)
-            val y = (e.y - cy).toInt() - 6
-            g.rect(fx.toInt() - w / 2 - 1, y - 1, w + 2, 4, 0x100810)
-            g.rect(fx.toInt() - w / 2, y, max(0, w * e.hp / e.maxHp), 2, if (e.elite) 0xFFB020 else 0xE83858)
+            val w = max(16, e.w.toInt() + 4)
+            val y = (e.y - cy).toInt() - 13
+            g.rect(fx.toInt() - w / 2 - 1, y - 1, w + 2, 5, INK)
+            g.rect(fx.toInt() - w / 2, y, max(0, w * e.hp / e.maxHp), 3, if (e.elite) 0xFFB020 else 0xF03858)
+            g.rect(fx.toInt() - w / 2, y, max(0, w * e.hp / e.maxHp), 1, if (e.elite) 0xFFE890 else 0xFF90A0)
         }
     }
 
@@ -558,15 +473,32 @@ class Render {
         }
     }
 
+    /** A hard-edged swing smear, thick at its leading end. Angles: 0 = down, positive = forward. */
+    private fun crescent(g: Gfx, x: Float, y: Float, r: Float, from: Float, to: Float, dir: Int, thick: Float, c: Int, a: Float) {
+        if (a <= 0f || thick <= 0f) return
+        val n = 12
+        val out = FloatArray((n + 1) * 4)
+        for (i in 0..n) {
+            val t = i / n.toFloat()
+            val ang = (from + (to - from) * t) * D2R
+            val inner = r - thick * t.pow(.8f) * if (i == n) .5f else 1f
+            out[i * 2] = x + sin(ang) * r * dir; out[i * 2 + 1] = y + cos(ang) * r
+            val j = (n + 1) * 2 + (n - i) * 2
+            out[j] = x + sin(ang) * inner * dir; out[j + 1] = y + cos(ang) * inner
+        }
+        g.poly(c, min(1f, a), out)
+    }
+
     private fun effects(g: Gfx, game: Game, cx: Int, cy: Int) {
         for (s in game.slashes) {
             val progress = min(1f, s.t / .05f)
-            val alpha = if (s.t < .06f) .95f else max(0f, .95f * (1f - (s.t - .06f) / .08f))
+            val alpha = if (s.t < .06f) 1f else max(0f, 1f - (s.t - .06f) / .09f)
             val end = s.from + (s.to - s.from) * progress
-            g.arc(s.x - cx, s.y - cy, s.r + 3f, s.from, end, s.dir, s.color, alpha * .35f, s.thick + 4f)
-            g.arc(s.x - cx, s.y - cy, s.r, s.from, end, s.dir, s.color, alpha, s.thick)
+            crescent(g, s.x - cx, s.y - cy, s.r + 7f, s.from, end, s.dir, s.thick + 8f, mix(s.color, 0xFF3D80, .6f), alpha * .75f)
+            crescent(g, s.x - cx, s.y - cy, s.r + 5f, s.from + (end - s.from) * .15f, end, s.dir, s.thick + 3f, mix(s.color, 0xFFD060, .5f), alpha)
+            crescent(g, s.x - cx, s.y - cy, s.r + 3f, s.from + (end - s.from) * .4f, end, s.dir, s.thick - 1f, 0xFFF8D8, alpha)
             val a = end * D2R
-            g.glow(s.x - cx + sin(a) * s.r * s.dir, s.y - cy + cos(a) * s.r, 16f, s.color, .35f * alpha)
+            g.glow(s.x - cx + sin(a) * s.r * s.dir, s.y - cy + cos(a) * s.r, 20f, s.color, .45f * alpha)
         }
         for (z in game.zaps) {
             var px = z.x0 - cx
@@ -661,30 +593,37 @@ class Render {
         }
     }
 
+    /** The FOMO: a purple tide of unread notifications. */
     private fun wall(g: Gfx, game: Game, cx: Int) {
         val edge = (game.wallX - cx).toInt()
         if (edge <= -20) {
-            if (game.p.x - game.wallX < 200f && (game.time * 4).toInt() % 2 == 0) g.text("< FOMO", 6, 100, 0xFF4070, 2)
+            if (game.p.x - game.wallX < 200f && (game.time * 4).toInt() % 2 == 0) g.title("< FOMO", 30, 100, 0xFF4890, 1)
             return
         }
+        val shift = (game.time * 40).toInt()
         for (y in 0 until VH) {
-            val wave = (sin(y * .11f + game.time * 5) * 6 + sin(y * .31f - game.time * 8) * 3).toInt()
-            val x = min(g.w, edge + wave)
-            if (x > 0) {
-                g.rectA(0, y, x, 1, 0x14041E, .93f)
-                g.rectA(x, y, 6, 1, 0xC02080, .6f)
+            val k = (y + shift) % 28
+            val jag = (if (k < 14) k else 28 - k) + (sin(y * .11f + game.time * 5) * 4).toInt()
+            val x = min(g.w, edge + jag - 6)
+            if (x > -8) {
+                g.rectA(0, y, x, 1, 0x12062A, .95f)
+                g.rect(x - 7, y, 4, 1, 0x3C1478)
+                g.rect(x - 3, y, 3, 1, 0x8A2AD0)
+                g.rect(x, y, 1, 1, 0xE070FF)
             }
         }
-        for (i in 0 until 7) {
+        for (i in 0 until 6) {
             val h = hash(i + 5)
-            val x = edge - 14 - h % 60
-            val y = 20 + i * 28 + (sin(game.time * 2 + i) * 5).toInt()
-            if ((h + (game.time * 3).toInt()) % 9 != 0) {
-                g.rect(x, y, 3, 2, 0xFF3070)
-                g.rect(x + 7, y, 3, 2, 0xFF3070)
-            }
+            val x = edge - 34 - h % 60 + (sin(game.time * 1.4f + i) * 4).toInt()
+            val y = 8 + i * 36 + (sin(game.time * 2 + i * 2) * 5).toInt()
+            val c = intArrayOf(0xF4ECFF, 0x54C8FF, 0xFF5CA8)[i % 3]
+            g.frame(x, y, 30, 13, c, mix(c, 0xFFFFFF, .5f))
+            g.disc(x + 7f, y + 6.5f, 3f, INK)
+            g.rect(x + 13, y + 4, 13, 2, 0x5A3A80); g.rect(x + 13, y + 7, 9, 2, 0x5A3A80)
+            g.disc(x + 29f, y.toFloat(), 3.5f, 0xFF2850); g.set(x + 29, y - 1, 0xFFFFFF); g.set(x + 29, y, 0xFFFFFF)
         }
-        g.center("FOMO", edge - 30, 100, 0xFF60A0, 2)
+        for (i in 0 until 3) g.glow(edge.toFloat(), 36f + i * 72, 50f, 0x9628FF, .35f)
+        g.title("FOMO", edge - 34, 104, 0xFF5CA8, 2)
     }
 
     private var vig = IntArray(0)
@@ -706,11 +645,10 @@ class Render {
         }
     }
 
-    /** Big animated hero for the title screen. */
-    fun portrait(g: Gfx, outfit: Outfit, time: Float, x: Int, y: Int) {
-        for (i in 1..16) g.disc(x - i * 3f, y - 38f + sin(time * 5 + i * .45f) * 3 + i * .6f, 5f - i * .25f, shade(outfit.scarf, 1.15f - i * .035f))
-        Rig.humanoid(big, heroLook(outfit), Poses.idle.to(Poses.idle2, (sin(time * 2.5f) + 1) / 2), WeaponArt.SWORD, 2.2f)
-        g.glow(x.toFloat(), y - 30f, 60f, outfit.eyes, .18f)
-        big.blit(g, x.toFloat(), y.toFloat(), false, rim = outfit.scarf)
+    /** The hero at double size for the title screen. */
+    fun portrait(g: Gfx, outfit: Outfit, time: Float, x: Int, y: Int, weapon: WeaponArt, scale: Int = 2) {
+        Rig.hero(small, outfit, Poses.idle.to(Poses.idle2, (sin(time * 2.5f) + 1) / 2), weapon, time = time)
+        g.glow(x.toFloat() + 6 * scale, y - 28f * scale, 14f * scale, outfit.eyes, .3f)
+        small.blit(g, x.toFloat(), y.toFloat(), false, scale = scale)
     }
 }

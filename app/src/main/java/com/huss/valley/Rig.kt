@@ -3,7 +3,7 @@ package com.huss.valley
 import kotlin.math.*
 
 /**
- * Characters are small skeletons drawn into an off-screen sprite, then outlined and rim-lit.
+ * The hero is a small skeleton with a hand-placed hood, drawn into an off-screen sprite, then outlined and rim-lit.
  * A pose is just joint angles (0 = down, positive = forward), so animation = interpolation.
  */
 class Pose(
@@ -51,15 +51,6 @@ object Poses {
     val throwIt = Pose(45f, 30f, -35f, 10f, 100f, 0f, -30f, 40f, 20f, 1f, 100f)
 }
 
-enum class Hat { HOOD, CAP, BALD, SPIKES, HEADPHONES, CROWN, MAILCAP, MESSY, BAND }
-/** The extra details that make each character read at a glance. */
-enum class Kit { HERO, SCROLLER, HATER, GYM, BOUNCER, HYPE, GHOST, PLAIN }
-
-class Look(
-    val body: Int, val pants: Int, val skin: Int, val hat: Hat, val hatColor: Int,
-    val eyes: Int, val bulk: Float = 1f, val kit: Kit = Kit.PLAIN, val trim: Int = 0xF0BE46
-)
-
 enum class WeaponArt {
     NONE, SWORD, DAGGER, PAN, SPEAR, ROPE, PLATE, BAT, CLEAVER, SPARK, BALL, SLING, DISC, HORN, PHONE, BOTTLE, SHIELD,
     CUTTER, HOCKEY, SELFIE, KEYTAR, SHOVEL, TUNA, GLOW, BOARD, BROLLY, EXTING, CONE, LIGHTS, PAINT, BALLOON, DART,
@@ -67,204 +58,141 @@ enum class WeaponArt {
 }
 
 object Rig {
-    /** [size] is in logical pixels; sprites are built at device resolution. */
-    fun humanoid(s: Sprite, look: Look, p: Pose, weapon: WeaponArt, size: Float = 1f, shieldArt: WeaponArt = WeaponArt.NONE) {
+    private val hood = arrayOf(
+        "......dddd......",
+        "....ddddcccd....",
+        "...ddccccccccd..",
+        "..cccccccccccccc",
+        "..ccccccbbbbbccd",
+        ".bccccbbvvvvvbcd",
+        "abccccbvvvvvvvbd",
+        "abcccbvvvvvvvvvd",
+        "abcccbvvvmvvvmvd",
+        ".bcccbvvvmvvvmvd",
+        ".bbccbvvvnvvvnvd",
+        "..bccbbvvvvvvvb.",
+        "..abccbbvvvvvb..",
+        "...abbbbbbbbb...")
+
+    /**
+     * Draws the hero facing right, feet on the sprite's anchor. [scarf] is the ribbon's spine as x,y offsets
+     * from the collar (negative x trails behind); without one a gently waving ribbon is made up from [time].
+     */
+    fun hero(s: Sprite, outfit: Outfit, p: Pose, weapon: WeaponArt, shieldArt: WeaponArt = WeaponArt.NONE,
+             scarf: FloatArray? = null, time: Float = 0f, rolling: Float = -1f) {
         s.clear()
-        val k = size * SS
-        val b = look.bulk
-        val kit = look.kit
         val fx = s.n / 2f
         val fy = s.n - 16f
+        val body = outfit.body
+        val pants = 0x46388C
+        val spine = scarf ?: FloatArray(22) { i ->
+            val j = i / 2 + 1
+            if (i % 2 == 0) -j * 3f else -sin(j * .6f - time * 7f) * j * .35f - j * .25f
+        }
+        if (rolling >= 0f) { ball(s, outfit, fx, fy - 9f, rolling, spine); return }
+
         val hx = fx
-        val hy = fy - 12 * k + p.bob * k
+        val hy = fy - 13f + p.bob
         val lr = p.lean * D2R
-        val nx = hx + sin(lr) * 9 * k
-        val ny = hy - cos(lr) * 9 * k
+        val nx = hx + sin(lr) * 10f
+        val ny = hy - cos(lr) * 10f
 
-        fun leg(a: Float, knee: Float, col: Int, shoe: Int) {
-            val kx = hx + sin(a * D2R) * 6 * k; val ky = hy + cos(a * D2R) * 6 * k
-            val ax = kx + sin((a - knee) * D2R) * 6 * k; val ay = ky + cos((a - knee) * D2R) * 6 * k
-            s.cap(hx, hy, kx, ky, 2.3f * k * b, 1.7f * k * b, col)
-            s.cap(kx, ky, ax, ay, 1.7f * k * b, 1.25f * k, col)
-            if (kit == Kit.HERO) s.disc(kx + .5f * k, ky, 1.1f * k, shade(col, 1.45f))
-            if (kit == Kit.GHOST) return
-            // Boot or sneaker: cuff, body, toe, sole.
-            s.cap(ax - .2f * k, ay - 1.6f * k, ax, ay - .4f * k, 1.4f * k, 1.5f * k, shade(shoe, .55f))
-            s.cap(ax, ay, ax + 2.4f * k, ay + .1f * k, 1.6f * k, 1.25f * k, shoe)
-            s.cap(ax - .8f * k, ay + 1.3f * k, ax + 3f * k, ay + 1.3f * k, .45f * k, .45f * k, 0x201828)
-            s.cap(ax + .2f * k, ay - .2f * k, ax + 1.8f * k, ay + .3f * k, .25f * k, .25f * k, look.trim)
+        fun leg(a: Float, knee: Float, col: Int, shoe: Int, sole: Int, back: Float) {
+            val x = hx + back
+            val kx = x + sin(a * D2R) * 6.2f; val ky = hy + cos(a * D2R) * 6.2f
+            val ax = kx + sin((a - knee) * D2R) * 5.8f; val ay = ky + cos((a - knee) * D2R) * 5.8f
+            s.part {
+                s.cap(x, hy, kx, ky, 3.1f, 2.6f, col)
+                s.cap(kx, ky, ax, ay, 2.6f, 2.1f, col)
+            }
+            s.part {
+                s.box(ax - 2f, ay - 1f, 5f, 3f, shoe)
+                s.box(ax + 3f, ay, 2f, 2f, shoe)
+                s.box(ax - 2f, ay + 2f, 7f, 1f, sole)
+                s.box(ax, ay - 1f, 2f, 1f, sole)
+            }
         }
-        var handX = 0f
-        var handY = 0f
+        var handX = fx
+        var handY = fy
         fun arm(a: Float, elbow: Float, col: Int, skin: Int, front: Boolean) {
-            val sx = nx; val sy = ny + 2 * k
-            val ex = sx + sin(a * D2R) * 5 * k; val ey = sy + cos(a * D2R) * 5 * k
-            val wx = ex + sin((a + elbow) * D2R) * 5 * k; val wy = ey + cos((a + elbow) * D2R) * 5 * k
-            val bare = kit == Kit.GYM
-            s.cap(sx, sy, ex, ey, 1.9f * k * b, 1.45f * k * b, if (bare) skin else col)
-            s.cap(ex, ey, wx, wy, 1.45f * k * b, 1.05f * k * b, if (bare) skin else col)
-            if (kit == Kit.HERO) s.cap(ex + (wx - ex) * .45f, ey + (wy - ey) * .45f, wx, wy, 1.45f * k, 1.35f * k, 0x6A4A38)
-            if (kit == Kit.BOUNCER) s.disc(wx + (ex - wx) * .15f, wy + (ey - wy) * .15f, 1.4f * k, 0xF0F0F8)
-            s.disc(wx, wy, 1.5f * k * b, skin)
-            if (front && (kit == Kit.HERO || kit == Kit.GYM)) s.disc(sx, sy + .3f * k, 2.2f * k * b, if (kit == Kit.HERO) 0x8890A8 else skin)
-            if (front && kit == Kit.HERO) { s.disc(sx - .4f * k, sy - .2f * k, .8f * k, look.trim) }
-            if (front) { handX = wx; handY = wy }
+            val sx = nx + if (front) -.5f else 1.5f; val sy = ny + 3f
+            val ex = sx + sin(a * D2R) * 5.5f; val ey = sy + cos(a * D2R) * 5.5f
+            val wx = ex + sin((a + elbow) * D2R) * 5.5f; val wy = ey + cos((a + elbow) * D2R) * 5.5f
+            s.part {
+                s.cap(sx, sy, ex, ey, 2.7f, 2.2f, col)
+                s.cap(ex, ey, wx, wy, 2.3f, 2.5f, col)
+            }
+            s.part { s.disc(wx + sin((a + elbow) * D2R) * 1.6f, wy + cos((a + elbow) * D2R) * 1.6f, 2f, skin) }
+            if (front) { handX = wx + sin((a + elbow) * D2R) * 1.6f; handY = wy + cos((a + elbow) * D2R) * 1.6f }
         }
 
-        leg(p.legB, p.kneeB, shade(look.pants, .62f), 0x8888A0)
-        arm(p.armB, p.elbowB, shade(look.body, .58f), shade(look.skin, .62f), false)
-
+        ribbon(s, outfit.scarf, nx - 2f, ny + 1f, spine)
+        leg(p.legB, p.kneeB, shade(pants, .62f), 0x9890C0, 0x8A2848, -1.5f)
+        arm(p.armB, p.elbowB, shade(body, .6f), 0xA86050, false)
         // The shield rides on the back until it is needed.
-        if (shieldArt != WeaponArt.NONE) Art.weapon(s, shieldArt, nx - 4.5f * k, ny + 3 * k, 90f, k * .85f)
+        if (shieldArt != WeaponArt.NONE) s.part { Art.weapon(s, shieldArt, nx - 6f, ny + 5f, 90f, .9f) }
+        leg(p.legF, p.kneeF, pants, 0xF4EEFC, 0xE8485C, 1.5f)
 
-        // Cape tail or coat flap behind the torso.
-        if (kit == Kit.HERO) s.poly(shade(look.body, .55f), nx - 2 * k, ny + k, hx - 3 * k, hy, hx - 6 * k, hy + 5 * k, hx - 2 * k, hy + 3 * k, hx, hy + k)
-        if (kit == Kit.GHOST) for (i in -1..1) {
-            val wob = sin(p.bob * 3 + i * 2 + p.armF * .1f) * 1.5f * k
-            s.cap(hx + i * 2.4f * k, hy, hx + i * 3f * k + wob - 2 * k, hy + 10 * k, 2.2f * k, .3f * k, shade(look.body, .9f - abs(i) * .15f))
+        s.part {
+            s.cap(hx, hy - 1f, nx, ny + 3f, 4.6f, 5.4f, body)
+            s.cap(hx - 3.5f, hy + .5f, hx + 3.5f, hy + .5f, 1.4f, 1.4f, shade(body, .62f))
+            // Pouch pocket.
+            val mx = (hx + nx) / 2; val my = (hy + ny) / 2 + 3f
+            s.line(mx - 1f, my, mx + 4f, my, shade(body, .58f))
+            s.line(mx + 4f, my, mx + 5f, my + 3f, shade(body, .58f))
         }
-        leg(p.legF, p.kneeF, look.pants, if (kit == Kit.HERO) 0xE8E8F4 else 0x484058)
+        s.part { s.art(hood, nx - 7f, ny - 12f, mapOf(
+            'a' to mix(shade(body, .48f), 0x1C0C40, .3f), 'b' to shade(body, .7f), 'c' to body,
+            'd' to mix(shade(body, 1.4f), 0xC0FFE0, .2f), 'v' to 0x1C0C34,
+            'm' to outfit.eyes, 'n' to mix(outfit.eyes, 0xFFFFFF, .55f)), "mn") }
+        // Scarf wrapped under the chin, and drawstrings.
+        s.part {
+            s.cap(nx - 3f, ny + 1.5f, nx + 4.5f, ny + 2f, 2f, 1.6f, outfit.scarf)
+            s.line(nx - 3f, ny + .5f, nx + 4f, ny + 1f, mix(outfit.scarf, 0xFFC070, .55f))
+        }
+        s.line(nx + 2f, ny + 4f, nx + 2f, ny + 7f, 0xF4EEFC)
 
-        // Torso: hips narrower than the chest.
-        s.cap(hx, hy, nx, ny + k, 2.9f * k * b, 4.1f * k * b, look.body)
-        when (kit) {
-            Kit.HERO -> {
-                s.cap(nx + 1.5f * k, ny + 1.5f * k, hx + 1.8f * k, hy - 1.5f * k, .45f * k, .45f * k, shade(look.body, .55f))
-                s.cap(nx - 3 * k, ny + 2 * k, hx + 2.5f * k, hy - 1.5f * k, .8f * k, .8f * k, 0x5A3A2C)
-                s.disc(nx - .2f * k, (ny + hy) / 2 + .5f * k, .8f * k, look.trim)
+        arm(p.armF, p.elbowF, body, 0xE0986C, true)
+        s.part { Art.weapon(s, weapon, handX, handY, p.weapon, 1.1f) }
+    }
+
+    /** The signature shape: a ribbon of flame. */
+    private fun ribbon(s: Sprite, color: Int, x: Float, y: Float, spine: FloatArray) {
+        val n = spine.size / 2
+        s.part {
+            for (layer in 0..2) {
+                var px = x; var py = y
+                for (i in 0 until n) {
+                    val qx = x + spine[i * 2]; val qy = y + spine[i * 2 + 1]
+                    val u = i / n.toFloat()
+                    for (t in 0..2) {
+                        val a = px + (qx - px) * t / 3f; val b = py + (qy - py) * t / 3f
+                        val r = 3.3f * (1f - u * .8f) + if (i % 3 == 1) .5f else 0f
+                        when (layer) {
+                            0 -> s.oval(a, b + 1f, r, r, shade(color, .68f))
+                            1 -> s.oval(a, b - .3f, r * .8f, r * .75f, color)
+                            else -> if (u < .75f) s.set(a.toInt(), (b - r * .5f).toInt(), mix(color, 0xFFC070, .65f))
+                        }
+                    }
+                    px = qx; py = qy
+                }
             }
-            Kit.SCROLLER -> s.cap(nx + .5f * k, ny + 2 * k, hx + k, hy - 2 * k, .4f * k, .4f * k, 0xE8E8F0)
-            Kit.HATER -> { s.cap(nx + 2 * k, ny + k, hx + 1.5f * k, hy - k, 1.1f * k, .5f * k, 0x181018)
-                for (i in 0..2) s.disc(nx - 2.5f * k + i * .4f * k, ny + 2 * k + i * 2 * k, .5f * k, 0xD8D8E8) }
-            Kit.GYM -> { s.cap(nx - 2.8f * k, ny, nx - 1.8f * k, ny + 3 * k, 1.3f * k, k, look.skin)
-                s.cap(nx + 2.8f * k, ny, nx + 2 * k, ny + 3 * k, 1.3f * k, k, look.skin)
-                s.cap(nx - 2 * k, ny + 4.5f * k, nx + 2 * k, ny + 4.5f * k, .5f * k, .5f * k, 0xFFF0F0) }
-            Kit.BOUNCER -> { s.poly(0xF0F0F8, nx - 1f * k, ny, nx + 3.5f * k, ny, nx + 1.5f * k, ny + 5 * k)
-                s.cap(nx + 1.4f * k, ny + .6f * k, nx + 1.6f * k, ny + 5.5f * k, .7f * k, .35f * k, 0x901830) }
-            Kit.HYPE -> { s.cap(nx + k, ny + k, hx + k, hy - k, .5f * k, .5f * k, 0xFFF0A0)
-                s.cap(nx - 2 * k, ny + 3 * k, nx + 3.5f * k, ny + 3 * k, .6f * k, .6f * k, 0x403060) }
-            else -> {}
+            val tx = x + spine[n * 2 - 2]; val ty = y + spine[n * 2 - 1]
+            s.box(tx - 4f, ty - 3f, 2f, 2f, color); s.box(tx - 3f, ty + 2f, 1f, 1f, color)
         }
-        // Belt, buckle and pouch.
-        if (kit != Kit.GHOST) {
-            s.cap(hx - 2.2f * k, hy - .3f * k, hx + 2.2f * k, hy - .3f * k, .85f * k, .85f * k, 0x3A2830)
-            s.disc(hx + 1.6f * k, hy - .3f * k, .9f * k, look.trim)
-            if (kit == Kit.HERO) s.cap(hx - 2.6f * k, hy + .6f * k, hx - 2.2f * k, hy + 2 * k, 1.2f * k, 1.1f * k, 0x7A5030)
-        }
-
-        head(s, look, nx + k * .8f, ny - 3 * k, k)
-
-        arm(p.armF, p.elbowF, look.body, look.skin, true)
-        Art.weapon(s, weapon, handX, handY, p.weapon, k)
     }
 
-    private fun head(s: Sprite, look: Look, cx: Float, cy: Float, k: Float) {
-        val hat = look.hatColor
-        val kit = look.kit
-        fun eye(x: Float, y: Float, c: Int = look.eyes) { s.lit(x, y, .55f * k, .7f * k, c) }
-        if (look.hat == Hat.HOOD) {
-            s.disc(cx - .3f * k, cy, 5f * k, hat)
-            s.cap(cx - 2 * k, cy - 2 * k, cx - 6.5f * k, cy + 1.5f * k, 2.6f * k, .5f * k, hat)
-            s.disc(cx + 1.7f * k, cy + .9f * k, 3.4f * k, 0x170F26)
-            // Hood rim.
-            s.cap(cx + .3f * k, cy - 3.6f * k, cx + 4.3f * k, cy - .9f * k, .7f * k, .7f * k, mix(hat, 0xFFFFFF, .18f))
-            eye(cx + 2.1f * k, cy + .5f * k); eye(cx + 4f * k, cy + .5f * k)
-            if (kit == Kit.HERO) {
-                // Scarf wrapped over the mouth.
-                s.cap(cx - 1.8f * k, cy + 4.1f * k, cx + 3.6f * k, cy + 3.2f * k, 1.5f * k, 1.3f * k, look.trim)
-                s.cap(cx - 1.2f * k, cy + 4.6f * k, cx + 3f * k, cy + 3.9f * k, .35f * k, .35f * k, shade(look.trim, .6f))
-            }
-            if (kit == Kit.SCROLLER) { s.disc(cx + 3 * k, cy + 2.4f * k, 1.2f * k, 0x607860); eye(cx + 2.1f * k, cy + .5f * k, 0xC0F4FF) }
-            return
+    /** Tucked into a spinning ball mid-roll. */
+    private fun ball(s: Sprite, outfit: Outfit, cx: Float, cy: Float, spin: Float, spine: FloatArray) {
+        ribbon(s, outfit.scarf, cx - 3f, cy - 2f, FloatArray(14) { spine[it] })
+        s.part {
+            s.ball(cx, cy, 9f, 9f, outfit.body)
+            val a = spin
+            val ex = cx + cos(a) * 4.5f; val ey = cy + sin(a) * 4.5f
+            s.oval(ex, ey, 3.6f, 3.6f, 0x1C0C34)
+            s.lit(ex - 1f, ey, .6f, 1.2f, outfit.eyes); s.lit(ex + 1.5f, ey, .6f, 1.2f, outfit.eyes)
+            for (i in 0..6) { val b = a + 2.2f + i * .28f; s.set((cx + cos(b) * 7f).toInt(), (cy + sin(b) * 7f).toInt(), outfit.scarf) }
+            for (i in 0..5) { val b = a + 4.3f + i * .22f; s.set((cx + cos(b) * 5f).toInt(), (cy + sin(b) * 5f).toInt(), 0x46388C) }
         }
-        s.disc(cx, cy, 4.4f * k, look.skin)
-        s.disc(cx - 1.2f * k, cy + .5f * k, 1.1f * k, shade(look.skin, .85f))            // ear
-        s.cap(cx + 3.6f * k, cy + .4f * k, cx + 4.6f * k, cy + 1.4f * k, .6f * k, .5f * k, look.skin)  // nose
-        s.cap(cx + 1.6f * k, cy + 2.7f * k, cx + 3.4f * k, cy + 2.5f * k, .3f * k, .3f * k, 0x401820) // mouth
-        eye(cx + 1.8f * k, cy - .2f * k); eye(cx + 3.6f * k, cy - .2f * k)
-        s.cap(cx + .9f * k, cy - 1.7f * k, cx + 4f * k, cy - (if (kit == Kit.HATER) .7f else 1.4f) * k, .35f * k, .35f * k, 0x201018)
-        when (look.hat) {
-            Hat.CAP -> { s.cap(cx - 3 * k, cy - 3 * k, cx + 2 * k, cy - 3.2f * k, 2.1f * k, 2.1f * k, hat)
-                s.cap(cx + 2 * k, cy - 2.3f * k, cx + 7 * k, cy - 2 * k, .9f * k, .6f * k, shade(hat, .8f))
-                s.disc(cx, cy - 3.8f * k, .9f * k, 0xD04048) }
-            Hat.MAILCAP -> { s.cap(cx - 3 * k, cy - 3 * k, cx + 3 * k, cy - 3 * k, 2.4f * k, 2.4f * k, hat)
-                s.cap(cx - 3 * k, cy - 2 * k, cx + 3 * k, cy - 2 * k, .5f * k, .5f * k, 0xF0D050)
-                s.cap(cx + 3 * k, cy - 1.6f * k, cx + 7 * k, cy - .6f * k, k, .7f * k, 0x101018) }
-            Hat.SPIKES -> { s.cap(cx - 3 * k, cy - 2.5f * k, cx + 2 * k, cy - 3 * k, 1.8f * k, 1.8f * k, hat)
-                for (i in -2..2) s.cap(cx + i * 1.8f * k, cy - 2.5f * k, cx + i * 2.6f * k - 2 * k, cy - (8.5f - abs(i) * .5f) * k, 1.5f * k, .25f * k, hat) }
-            Hat.MESSY -> for (i in -3..2) s.cap(cx + i * 1.3f * k, cy - 3 * k, cx + i * 1.8f * k - k, cy - (5f + (i and 1)) * k, 1.4f * k, .4f * k, hat)
-            Hat.BAND -> { s.cap(cx - 3 * k, cy - 3.2f * k, cx + 2.5f * k, cy - 3.6f * k, 1.4f * k, 1.4f * k, 0x503020)
-                s.cap(cx - 4 * k, cy - 2 * k, cx + 4 * k, cy - 2.6f * k, .8f * k, .8f * k, hat)
-                s.cap(cx - 4 * k, cy - 2 * k, cx - 7 * k, cy, .6f * k, .2f * k, hat) }
-            Hat.HEADPHONES -> { s.cap(cx - 2 * k, cy - 4.6f * k, cx + 1.5f * k, cy - 5 * k, 1.3f * k, 1.3f * k, hat)
-                s.disc(cx - 1.4f * k, cy + .2f * k, 2.7f * k, hat); s.lit(cx - 1.4f * k, cy + .2f * k, k, k, look.eyes) }
-            Hat.CROWN -> { s.cap(cx - 3 * k, cy - 4 * k, cx + 3 * k, cy - 4 * k, 1.3f * k, 1.3f * k, hat)
-                for (i in -1..1) { s.cap(cx + i * 3 * k, cy - 4 * k, cx + i * 3.6f * k, cy - 8.5f * k, 1.1f * k, .25f * k, hat)
-                    s.lit(cx + i * 3 * k, cy - 4 * k, .6f * k, .6f * k, 0xFF4060) } }
-            else -> { s.cap(cx - 2 * k, cy - 3 * k, cx + k, cy - 3.8f * k, .9f * k, .7f * k, mix(look.skin, 0xFFFFFF, .35f)) }
-        }
-        if (kit == Kit.BOUNCER) { s.cap(cx + .6f * k, cy - .3f * k, cx + 4.4f * k, cy - .3f * k, .9f * k, .9f * k, 0x101018)
-            s.lit(cx + 3.4f * k, cy - .6f * k, .4f * k, .4f * k, 0xC0E0FF); s.cap(cx - 1.2f * k, cy + k, cx - k, cy + 4 * k, .3f * k, .3f * k, 0xE0E0F0) }
-        if (kit == Kit.GYM) s.cap(cx - k, cy + 3 * k, cx + 3 * k, cy + 3.4f * k, 1.3f * k, 1.1f * k, 0x503020)
-    }
-
-    /** Burger-shaped hopper. [squash] is -1 (stretched) to 1 (squashed). */
-    fun blob(s: Sprite, squash: Float, size: Float = 1f) {
-        s.clear()
-        val k = size * SS
-        val fx = s.n / 2f; val fy = s.n - 16f
-        val w = (8f + squash * 2) * k; val h = (15f - squash * 3) * k
-        for (i in -1..1) s.cap(fx + i * 4 * k, fy - 2 * k, fx + i * 5 * k + k, fy, 1.3f * k, k, 0x502818)
-        s.cap(fx - w + 3 * k, fy - 3.5f * k, fx + w - 3 * k, fy - 3.5f * k, 2.8f * k, 2.8f * k, 0xC88840)
-        for (i in 0..6) s.disc(fx - w + 2 * k + i * (2 * w - 4 * k) / 6, fy - 6 * k + (i % 2) * k, 1.7f * k, 0x60B850)
-        s.cap(fx - w + 3 * k, fy - 7.6f * k, fx + w - 3 * k, fy - 7.6f * k, 1.9f * k, 1.9f * k, 0x7A4030)
-        s.poly(0xF8C830, fx - w + 3 * k, fy - 8.5f * k, fx + w - 3 * k, fy - 8.5f * k, fx + 2 * k, fy - 4.5f * k)
-        s.cap(fx - w + 5 * k, fy - h + 3 * k, fx + w - 5 * k, fy - h + 3 * k, 5.2f * k, 5.2f * k, 0xE0A050)
-        for (i in -2..2) s.cap(fx + i * 3 * k - 1.5f * k, fy - h - .3f * k + abs(i) * .4f * k, fx + i * 3 * k - .7f * k, fy - h - .6f * k + abs(i) * .4f * k, .45f * k, .45f * k, 0xFFF0C0)
-        // Angry eyes and a toothy gap.
-        for (ex in floatArrayOf(1.5f, 6f)) { s.disc(fx + ex * k, fy - h + 3.4f * k, 2f * k, 0xFFFFFF)
-            s.lit(fx + (ex + .7f) * k, fy - h + 3.6f * k, .8f * k, .8f * k, 0xC01030)
-            s.cap(fx + (ex - 2) * k, fy - h + .6f * k, fx + (ex + 1.5f) * k, fy - h + 2f * k, .5f * k, .5f * k, 0x401808) }
-        s.cap(fx + k, fy - 10 * k + squash * k, fx + 7 * k, fy - 10.3f * k + squash * k, 1.3f * k, k, 0x300810)
-        for (i in 0..2) s.poly(0xFFFFFF, fx + (1.5f + i * 2) * k, fy - 11.2f * k + squash * k, fx + (3f + i * 2) * k, fy - 11.2f * k + squash * k, fx + (2.2f + i * 2) * k, fy - 9.6f * k + squash * k)
-    }
-
-    /** Notification bat: a red badge with flapping wings. */
-    fun flyer(s: Sprite, flap: Float, size: Float = 1f) {
-        s.clear()
-        val k = size * SS
-        val fx = s.n / 2f; val cy = s.n - 32f
-        val wy = sin(flap) * 6 * k
-        for (side in intArrayOf(-1, 1)) {
-            s.poly(0x50307C, fx + side * 3 * k, cy - k, fx + side * 13 * k, cy - wy - 2 * k, fx + side * 11 * k, cy - wy * .5f + 4 * k,
-                fx + side * 9 * k, cy - wy * .4f + 2 * k, fx + side * 7 * k, cy - wy * .2f + 5 * k, fx + side * 4 * k, cy + 3 * k)
-            s.cap(fx + side * 4 * k, cy - k, fx + side * 13 * k, cy - wy - 2 * k, 1.6f * k, .5f * k, 0x8A5AC8)
-            s.cap(fx + side * 8 * k, cy - wy * .5f - k, fx + side * 11 * k, cy - wy * .5f + 4 * k, .5f * k, .2f * k, 0x8A5AC8)
-            s.cap(fx + side * 2 * k, cy - 4 * k, fx + side * 5 * k, cy - 8 * k, 1.2f * k, .2f * k, 0xE83858)
-        }
-        s.disc(fx, cy, 6f * k, 0xE83858)
-        s.lit(fx - 2.6f * k, cy - 1.5f * k, 1.2f * k, .7f * k, 0xFFF080)
-        s.lit(fx + 2.6f * k, cy - 1.5f * k, 1.2f * k, .7f * k, 0xFFF080)
-        s.lit(fx, cy + 1f * k, .8f * k, 2.2f * k, 0xFFFFFF)
-        s.lit(fx, cy + 4.3f * k, .8f * k, .8f * k, 0xFFFFFF)
-    }
-
-    /** Walking speaker stack that blasts rings of notes. */
-    fun speaker(s: Sprite, pulse: Float, size: Float = 1f) {
-        s.clear()
-        val k = size * SS
-        val fx = s.n / 2f; val fy = s.n - 16f
-        val w = 16 * k; val h = 23 * k
-        for (side in intArrayOf(-1, 1)) s.cap(fx + side * 5 * k, fy - 2 * k, fx + side * 6 * k, fy, 1.6f * k, 1.4f * k, 0x201828)
-        s.poly(0x38304C, fx - w / 2, fy - h, fx + w / 2, fy - h, fx + w / 2, fy - 2 * k, fx - w / 2, fy - 2 * k)
-        s.cap(fx - w / 2, fy - h, fx + w / 2, fy - h, .7f * k, .7f * k, 0x706090)
-        for (yy in floatArrayOf(.68f, .28f)) {
-            val r = (if (yy > .5f) 3.6f else 5.4f) + pulse
-            s.disc(fx, fy - h * yy, r * k, 0x9088B0)
-            s.disc(fx, fy - h * yy, (r - 1.2f) * k, 0x251C34)
-            s.disc(fx, fy - h * yy, (r - 3f) * k, 0x6A5C90)
-        }
-        for (i in 0..3) s.lit(fx - 5 * k + i * 2 * k, fy - h + 2 * k, .6f * k, .6f * k, if (i < 2 + pulse) 0x50FF90 else 0x305040)
-        for (side in intArrayOf(-1, 1)) { s.lit(fx + side * 6.5f * k, fy - h * .9f, k, .6f * k, 0xFF4080) }
     }
 }

@@ -184,6 +184,7 @@ class GameView(context: Context) : View(context) {
         KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_A -> Btn.LEFT
         KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_D -> Btn.RIGHT
         KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_S -> Btn.DOWN
+        KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_W -> Btn.UP
         KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_BUTTON_A -> Btn.JUMP
         KeyEvent.KEYCODE_J, KeyEvent.KEYCODE_BUTTON_X -> Btn.MELEE
         KeyEvent.KEYCODE_K, KeyEvent.KEYCODE_BUTTON_Y -> Btn.RANGED

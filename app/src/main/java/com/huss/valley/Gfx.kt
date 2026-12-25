@@ -28,8 +28,15 @@ fun hash(n: Int): Int {
     return (h xor (h ushr 16)) and 0x7fffffff
 }
 
-/** Device pixels per logical pixel. All game coordinates are logical; art gets twice the detail. */
-const val SS = 2
+/** Device pixels per logical pixel. One, so every art pixel is a chunky square on screen. */
+const val SS = 1
+
+const val INK = 0x170A2C
+
+private val BAYER = intArrayOf(0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5)
+
+/** Ordered-dither threshold for a pixel, 0..1. */
+fun bayer(x: Int, y: Int) = (BAYER[(y and 3) * 4 + (x and 3)] + .5f) / 16f
 
 /** Software pixel canvas. Colours are plain RGB ints. Pure Kotlin, no Android. */
 class Gfx(var w: Int) {
@@ -105,7 +112,7 @@ class Gfx(var w: Int) {
         }
     }
 
-    /** Additive light. */
+    /** Additive light, in a few dithered bands so it stays pixel art. */
     fun glow(cx: Float, cy: Float, r: Float, c: Int, power: Float = .5f) {
         if (r <= 0f || cx + r < 0 || cx - r > w) return
         val x0 = cx * SS; val y0 = cy * SS; val rr = r * SS
@@ -115,7 +122,10 @@ class Gfx(var w: Int) {
                 val dx = x - x0; val dy = y - y0
                 val d = (dx * dx + dy * dy) / (rr * rr)
                 if (d >= 1f) continue
-                val k = (1 - d) * (1 - d) * power
+                val level = (1 - d) * (1 - d) * 5f
+                val band = level.toInt() + if (level - level.toInt() > bayer(x, y)) 1 else 0
+                if (band == 0) continue
+                val k = band / 5f * power
                 val i = y * pw + x
                 val p = px[i]
                 val nr = min(255, ((p shr 16) and 255) + (cr * k).toInt())
@@ -125,6 +135,58 @@ class Gfx(var w: Int) {
             }
         }
     }
+
+    /** A filled polygon in logical pixels, given as x,y pairs. */
+    fun poly(c: Int, vararg v: Float) = poly(c, 1f, v)
+
+    fun poly(c: Int, a: Float, v: FloatArray) {
+        val m = v.size / 2
+        var lo = v[1]; var hi = v[1]
+        for (i in 0 until m) { lo = min(lo, v[i * 2 + 1]); hi = max(hi, v[i * 2 + 1]) }
+        val xs = FloatArray(m)
+        for (y in max(0, lo.toInt())..min(ph - 1, hi.toInt())) {
+            val py = y + .5f
+            var count = 0
+            for (i in 0 until m) {
+                val j = (i + 1) % m
+                val ay = v[i * 2 + 1]; val by = v[j * 2 + 1]
+                if ((ay <= py) != (by <= py)) xs[count++] = v[i * 2] + (py - ay) / (by - ay) * (v[j * 2] - v[i * 2])
+            }
+            xs.sort(0, count)
+            var i = 0
+            while (i + 1 < count) {
+                val from = (xs[i] + .5f).toInt(); val to = (xs[i + 1] + .5f).toInt()
+                if (a >= 1f) fill(from, y, to - from, 1, c)
+                else for (x in max(0, from) until min(pw, to)) px[y * pw + x] = mix(px[y * pw + x], c, a) or OPAQUE
+                i += 2
+            }
+        }
+    }
+
+    /** A framed box: ink edge, coloured rim, lit top and shaded foot. */
+    fun frame(x: Int, y: Int, rw: Int, rh: Int, fill: Int, edge: Int) {
+        rect(x + 1, y, rw - 2, rh, INK); rect(x, y + 1, rw, rh - 2, INK)
+        rect(x + 1, y + 1, rw - 2, rh - 2, edge)
+        rect(x + 2, y + 2, rw - 4, rh - 4, fill)
+        rect(x + 2, y + 2, rw - 4, 1, shade(fill, 1.45f))
+        rect(x + 2, y + rh - 4, rw - 4, 2, shade(fill, .72f))
+        for (cx in intArrayOf(x + 1, x + rw - 3)) for (cy in intArrayOf(y + 1, y + rh - 3)) rect(cx, cy, 2, 2, mix(edge, 0xFFF4D8, .55f))
+    }
+
+    /** Headline lettering: a 5x7 face with a lit top half, an ink outline and a drop shadow. */
+    fun title(s: String, cx: Int, y: Int, c: Int, scale: Int = 2) {
+        var x = cx - titleWidth(s, scale) / 2
+        val cells = ArrayList<IntArray>()
+        for (ch in s.uppercase()) {
+            val g = BIG[ch]
+            if (g != null) for (i in 0 until 35) if (g[i] == '1') cells.add(intArrayOf(x + (i % 5) * scale, y + (i / 5) * scale, i / 5))
+            x += 6 * scale
+        }
+        for (p in cells) rect(p[0] - 1, p[1] - 1, scale + 2, scale + 4, INK)
+        for (p in cells) rect(p[0], p[1], scale, scale, if (p[2] < 3) mix(c, 0xFFFFFF, .35f) else if (p[2] < 5) c else shade(c, .74f))
+    }
+
+    fun titleWidth(s: String, scale: Int = 2) = s.length * 6 * scale - scale
 
     /** A line one logical pixel wide by default. */
     fun line(x0: Float, y0: Float, x1: Float, y1: Float, c: Int, a: Float = 1f, width: Int = SS) {
@@ -172,6 +234,8 @@ class Gfx(var w: Int) {
     fun center(s: String, cx: Int, y: Int, c: Int, scale: Int = 1) = text(s, cx - width(s, scale) / 2, y, c, scale)
 
     companion object {
+        private val BIG: Map<Char, String> = mapOf(
+            'A' to "01110100011000111111100011000110001", 'B' to "11110100011000111110100011000111110", 'C' to "01110100011000010000100001000101110", 'D' to "11110100011000110001100011000111110", 'E' to "11111100001000011110100001000011111", 'F' to "11111100001000011110100001000010000", 'G' to "01110100011000010111100011000101111", 'H' to "10001100011000111111100011000110001", 'I' to "11111001000010000100001000010011111", 'J' to "00111000100001000010000101001001100", 'K' to "10001100101010011000101001001010001", 'L' to "10000100001000010000100001000011111", 'M' to "10001110111010110101100011000110001", 'N' to "10001110011010110011100011000110001", 'O' to "01110100011000110001100011000101110", 'P' to "11110100011000111110100001000010000", 'Q' to "01110100011000110001101011001001101", 'R' to "11110100011000111110101001001010001", 'S' to "01111100001000001110000010000111110", 'T' to "11111001000010000100001000010000100", 'U' to "10001100011000110001100011000101110", 'V' to "10001100011000110001100010101000100", 'W' to "10001100011000110101101011010101010", 'X' to "10001100010101000100010101000110001", 'Y' to "10001100010101000100001000010000100", 'Z' to "11111000010001000100010001000011111", '0' to "01110100011001110101110011000101110", '1' to "00100011000010000100001000010001110", '2' to "01110100010000100010001000100011111", '3' to "11110000010000101110000010000111110", '4' to "00010001100101010010111110001000010", '5' to "11111100001111000001000011000101110", '6' to "00110010001000011110100011000101110", '7' to "11111000010001000100010000100001000", '8' to "01110100011000101110100011000101110", '9' to "01110100011000101111000010001001100", '!' to "00100001000010000100001000000000100", '?' to "01110100010000100010001000000000100", '-' to "00000000000000001110000000000000000", '.' to "00000000000000000000000000000000100", ':' to "00000001000000000000000000010000000", '/' to "00001000010001000100010001000010000", '+' to "00000001000010011111001000010000000", '\'' to "00100001000000000000000000000000000")
         private val FONT: Map<Char, String> = mapOf(
             'A' to "010101111101101", 'B' to "110101110101110", 'C' to "011100100100011", 'D' to "110101101101110",
             'E' to "111100110100111", 'F' to "111100110100100", 'G' to "011100101101011", 'H' to "101101111101101",
